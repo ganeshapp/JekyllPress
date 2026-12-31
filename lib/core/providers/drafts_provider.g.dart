@@ -24,7 +24,7 @@ final draftsBoxProvider = AutoDisposeProvider<Box<LocalDraft>>.internal(
 @Deprecated('Will be removed in 3.0. Use Ref instead')
 // ignore: unused_element
 typedef DraftsBoxRef = AutoDisposeProviderRef<Box<LocalDraft>>;
-String _$draftsNotifierHash() => r'd9f2483aca7e0a3cf926b9b96762161cd8097936';
+String _$draftsNotifierHash() => r'344a73a14bf42d6089d92dc3711f415024c14339';
 
 /// Manages local drafts - saving, loading, and deleting
 ///
@@ -43,7 +43,7 @@ final draftsNotifierProvider =
 
 typedef _$DraftsNotifier = AutoDisposeNotifier<DraftsState>;
 String _$currentDraftNotifierHash() =>
-    r'ada0b46931070080da03ff131874de04ec96d9c7';
+    r'51b24a2d0dc6d3b4fa90ffaea03015468cb83e45';
 
 /// Manages the current editing session's draft state
 ///

@@ -96,7 +96,9 @@ REST API — no clone, no git commands, no merge conflicts.
 - **Videos**: re-encoded to H.264 with the short edge capped at 640px (25MB
   upload cap), recording location removed, embedded with an HTML5 `<video>`
   snippet.
-- **YouTube**: paste a watch, youtu.be, Shorts or live link to embed the player.
+- **YouTube** supports watch, youtu.be, Shorts and live links. Choose Auto,
+  Portrait or Landscape, then set a start time and optional caption. To edit a
+  player, place the cursor inside its embed and tap the YouTube button.
 - **Jekyll drafts**: save to `_drafts` on GitHub, promote to post later.
 - **Local drafts & autosave**: every keystroke is safe; resume or discard on
   reopen.
@@ -106,6 +108,29 @@ REST API — no clone, no git commands, no merge conflicts.
   a proper conflict dialog when the post changed on GitHub while you edited.
 - **Delete, search, view post** (permalink-aware, including custom
   `permalink:` patterns read from your `_config.yml`).
+
+### Personal dashboard for gapp.in
+
+Connecting `ganeshapp/ganeshapp.github.io` enables the same personal dashboard
+on Android, macOS and Linux. Other repositories keep the standard dashboard.
+
+- Use **Now** to edit Markdown or rearrange sections. Publishing updates the
+  month and year at the top of the page.
+- Open **Projects** to edit a project card, teaser image, date and links.
+  **Wiki** includes the index, tags and individual pages. Existing URLs are kept
+  unless you change the permalink. Both editors support local drafts and queued publishing.
+- **Roundup** is read-only. Edit and publish issues in Glean.
+- Use the header search for published pages or filter a section locally. Type
+  `[[` or use the link button to insert a site link. The links icon on a published
+  page shows which other pages refer to it. Choose **No incoming links** from
+  the tag menu in Wiki to find unlinked pages.
+- Choose **Copy to new draft** in a blog post's menu to reuse its text, photos,
+  categories and tags with a new date and URL.
+- Use the Glickr button to insert album links, covers or photos. You can also
+  choose an album photo for a project teaser or blog post's featured image.
+  Existing images stay in the album, so keep the original files available.
+- Search and photos use the public `/search.json` and `/albums/library.json`
+  indexes from the latest site build. Refresh the picker after publishing.
 
 ### Works with any Jekyll site
 - Configurable **posts folder** (`_posts` anywhere, including `docs/_posts`),

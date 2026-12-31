@@ -32,6 +32,7 @@ class QueuedPublish {
   final String? layout;
   final List<String>? categories;
   final List<String>? tags;
+  final Map<String, String>? siteFields;
 
   // Update target (null for creates)
   final String? originalPath;
@@ -61,6 +62,7 @@ class QueuedPublish {
     this.layout,
     this.categories,
     this.tags,
+    this.siteFields,
     this.originalPath,
     this.originalSha,
     this.originalFileName,
@@ -102,6 +104,7 @@ class QueuedPublish {
       layout: layout,
       categories: categories,
       tags: tags,
+      siteFields: siteFields,
       originalPath: originalPath,
       originalSha: originalSha,
       originalFileName: originalFileName,
@@ -125,6 +128,7 @@ class QueuedPublish {
       'layout': layout,
       'categories': categories,
       'tags': tags,
+      'siteFields': siteFields,
       'originalPath': originalPath,
       'originalSha': originalSha,
       'originalFileName': originalFileName,
@@ -157,6 +161,10 @@ class QueuedPublish {
       layout: str('layout'),
       categories: strList('categories'),
       tags: strList('tags'),
+      siteFields:
+          map['siteFields'] is Map
+              ? Map<String, String>.from(map['siteFields'] as Map)
+              : null,
       originalPath: str('originalPath'),
       originalSha: str('originalSha'),
       originalFileName: str('originalFileName'),

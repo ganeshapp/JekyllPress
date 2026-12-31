@@ -16,7 +16,7 @@ import 'fakes.dart';
 /// PublishService returning a scripted result without any network
 class _FakePublishService extends PublishService {
   _FakePublishService(this.result)
-      : super(uploadService: GitHubUploadService(dio: offlineDio()));
+    : super(uploadService: GitHubUploadService(dio: offlineDio()));
 
   final PublishResult result;
 
@@ -31,6 +31,7 @@ class _FakePublishService extends PublishService {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
   }) async {
     return result;
   }
@@ -44,6 +45,7 @@ class _FakePublishService extends PublishService {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
     bool force = false,
   }) async {
     return result;
@@ -56,8 +58,10 @@ class _FakeUploadService extends GitHubUploadService {
   _FakeUploadService() : super(dio: offlineDio());
 
   bool targetExists = false;
-  UploadResult uploadResult =
-      const UploadSuccess(sha: 'sha_new', htmlUrl: 'https://x');
+  UploadResult uploadResult = const UploadSuccess(
+    sha: 'sha_new',
+    htmlUrl: 'https://x',
+  );
   DeleteResult deleteResult = const DeleteSuccess();
   final uploadedPaths = <String>[];
   final deletedPaths = <String>[];
@@ -129,7 +133,8 @@ void main() {
     test('explicit sheet edits win over the front matter', () {
       final fields = urlFieldsForUpdate(
         originalPost: _post(
-          rawFrontmatter: 'date: 2024-03-05 10:00:00 +0900\n'
+          rawFrontmatter:
+              'date: 2024-03-05 10:00:00 +0900\n'
               'categories: [old]',
         ),
         publishDate: DateTime(2026, 1, 2),
@@ -143,7 +148,8 @@ void main() {
     test('falls back to the original front matter', () {
       final fields = urlFieldsForUpdate(
         originalPost: _post(
-          rawFrontmatter: 'date: 2024-03-05 10:00:00 +0900\n'
+          rawFrontmatter:
+              'date: 2024-03-05 10:00:00 +0900\n'
               'categories: [dev, notes]',
         ),
       );
@@ -198,8 +204,7 @@ void main() {
       );
       container = ProviderContainer(
         overrides: [
-          publishServiceProvider
-              .overrideWithValue(_FakePublishService(result)),
+          publishServiceProvider.overrideWithValue(_FakePublishService(result)),
         ],
       );
       container.listen(publishNotifierProvider, (_, __) {});
@@ -213,21 +218,25 @@ void main() {
       htmlUrl: 'https://github.com/x',
     );
 
-    test('publishNewPost success carries the permalink-expanded publicUrl',
-        () async {
-      final notifier = await setupNotifier(success);
+    test(
+      'publishNewPost success carries the permalink-expanded publicUrl',
+      () async {
+        final notifier = await setupNotifier(success);
 
-      final ok = await notifier.publishNewPost(
-        title: 'Hello',
-        bodyContent: 'body',
-      );
+        final ok = await notifier.publishNewPost(
+          title: 'Hello',
+          bodyContent: 'body',
+        );
 
-      expect(ok, isTrue);
-      final state = container.read(publishNotifierProvider);
-      expect(state, isA<PublishSucceeded>());
-      expect((state as PublishSucceeded).publicUrl,
-          'https://example.com/blog/hello/');
-    });
+        expect(ok, isTrue);
+        final state = container.read(publishNotifierProvider);
+        expect(state, isA<PublishSucceeded>());
+        expect(
+          (state as PublishSucceeded).publicUrl,
+          'https://example.com/blog/hello/',
+        );
+      },
+    );
 
     test('saving a remote draft never links a public URL', () async {
       final notifier = await setupNotifier(success);
@@ -238,8 +247,7 @@ void main() {
         asDraft: true,
       );
 
-      final state =
-          container.read(publishNotifierProvider) as PublishSucceeded;
+      final state = container.read(publishNotifierProvider) as PublishSucceeded;
       expect(state.publicUrl, isNull);
     });
 
@@ -248,24 +256,25 @@ void main() {
 
       await notifier.publishNewPost(title: 'Hello', bodyContent: 'body');
 
-      final state =
-          container.read(publishNotifierProvider) as PublishSucceeded;
+      final state = container.read(publishNotifierProvider) as PublishSucceeded;
       expect(state.publicUrl, isNull);
     });
 
-    test('publishUpdate success builds the URL from the original post',
-        () async {
-      final notifier = await setupNotifier(success);
+    test(
+      'publishUpdate success builds the URL from the original post',
+      () async {
+        final notifier = await setupNotifier(success);
 
-      await notifier.publishUpdate(
-        originalPost: _post(),
-        newBodyContent: 'new body',
-      );
+        await notifier.publishUpdate(
+          originalPost: _post(),
+          newBodyContent: 'new body',
+        );
 
-      final state =
-          container.read(publishNotifierProvider) as PublishSucceeded;
-      expect(state.publicUrl, 'https://example.com/blog/hello/');
-    });
+        final state =
+            container.read(publishNotifierProvider) as PublishSucceeded;
+        expect(state.publicUrl, 'https://example.com/blog/hello/');
+      },
+    );
 
     test('updating a file under the drafts dir has no publicUrl', () async {
       final notifier = await setupNotifier(success);
@@ -275,16 +284,17 @@ void main() {
         newBodyContent: 'new body',
       );
 
-      final state =
-          container.read(publishNotifierProvider) as PublishSucceeded;
+      final state = container.read(publishNotifierProvider) as PublishSucceeded;
       expect(state.publicUrl, isNull);
     });
 
     test('failure kind is threaded onto PublishFailed', () async {
-      final notifier = await setupNotifier(const PublishFailure(
-        'This post changed on GitHub since it was loaded.',
-        kind: PublishErrorKind.conflict,
-      ));
+      final notifier = await setupNotifier(
+        const PublishFailure(
+          'This post changed on GitHub since it was loaded.',
+          kind: PublishErrorKind.conflict,
+        ),
+      );
 
       final ok = await notifier.publishUpdate(
         originalPost: _post(),
@@ -298,10 +308,12 @@ void main() {
     });
 
     test('offline failures read as PublishErrorKind.offline', () async {
-      final notifier = await setupNotifier(const PublishFailure(
-        'No internet connection',
-        kind: PublishErrorKind.offline,
-      ));
+      final notifier = await setupNotifier(
+        const PublishFailure(
+          'No internet connection',
+          kind: PublishErrorKind.offline,
+        ),
+      );
 
       await notifier.publishNewPost(title: 'Hello', bodyContent: 'body');
 
@@ -347,14 +359,14 @@ void main() {
     });
 
     BlogPost draft() => BlogPost(
-          sha: 'sha_draft',
-          fileName: 'my-idea.md',
-          filePath: '_drafts/my-idea.md',
-          title: 'My idea',
-          date: '',
-          rawFrontmatter: 'title: My idea',
-          bodyContent: 'draft body',
-        );
+      sha: 'sha_draft',
+      fileName: 'my-idea.md',
+      filePath: '_drafts/my-idea.md',
+      title: 'My idea',
+      date: '',
+      rawFrontmatter: 'title: My idea',
+      bodyContent: 'draft body',
+    );
 
     test('creates the post first, then deletes the old draft', () async {
       final error = await container
@@ -371,7 +383,8 @@ void main() {
     test('retry after a failed delete detects the already-created target: '
         'skips the create and just removes the old draft', () async {
       upload.targetExists = true;
-      content.fileContent = '---\ntitle: My idea\n'
+      content.fileContent =
+          '---\ntitle: My idea\n'
           'date: 2026-08-17 09:00:00 +0900\n---\n\ndraft body';
 
       final error = await container
@@ -379,38 +392,45 @@ void main() {
           .promoteRemoteDraft(draft());
 
       expect(error, isNull);
-      expect(upload.uploadedPaths, isEmpty,
-          reason: 'the target already holds this draft - no second create');
+      expect(
+        upload.uploadedPaths,
+        isEmpty,
+        reason: 'the target already holds this draft - no second create',
+      );
       expect(upload.deletedPaths, ['_drafts/my-idea.md']);
     });
 
-    test('an unrelated file at the target path still blocks the promote',
-        () async {
-      upload.targetExists = true;
-      content.fileContent =
-          '---\ntitle: Something else\n---\n\ncompletely different body';
+    test(
+      'an unrelated file at the target path still blocks the promote',
+      () async {
+        upload.targetExists = true;
+        content.fileContent =
+            '---\ntitle: Something else\n---\n\ncompletely different body';
 
-      final error = await container
-          .read(publishNotifierProvider.notifier)
-          .promoteRemoteDraft(draft());
+        final error = await container
+            .read(publishNotifierProvider.notifier)
+            .promoteRemoteDraft(draft());
 
-      expect(error, contains('already exists'));
-      expect(upload.uploadedPaths, isEmpty);
-      expect(upload.deletedPaths, isEmpty);
-    });
+        expect(error, contains('already exists'));
+        expect(upload.uploadedPaths, isEmpty);
+        expect(upload.deletedPaths, isEmpty);
+      },
+    );
 
-    test('a failed delete after a successful create names the new path',
-        () async {
-      upload.deleteResult = const DeleteFailure('Permission denied: nope');
+    test(
+      'a failed delete after a successful create names the new path',
+      () async {
+        upload.deleteResult = const DeleteFailure('Permission denied: nope');
 
-      final error = await container
-          .read(publishNotifierProvider.notifier)
-          .promoteRemoteDraft(draft());
+        final error = await container
+            .read(publishNotifierProvider.notifier)
+            .promoteRemoteDraft(draft());
 
-      expect(error, isNotNull);
-      expect(error, contains('could not be removed'));
-      expect(error, contains('_posts/'));
-      expect(upload.uploadedPaths, hasLength(1));
-    });
+        expect(error, isNotNull);
+        expect(error, contains('could not be removed'));
+        expect(error, contains('_posts/'));
+        expect(upload.uploadedPaths, hasLength(1));
+      },
+    );
   });
 }

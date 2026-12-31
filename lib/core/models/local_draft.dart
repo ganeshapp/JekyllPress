@@ -59,6 +59,9 @@ class LocalDraft extends HiveObject {
   @HiveField(14, defaultValue: false)
   bool frontmatterEdited;
 
+  @HiveField(15)
+  Map<String, String>? siteFields;
+
   LocalDraft({
     required this.id,
     required this.title,
@@ -75,6 +78,7 @@ class LocalDraft extends HiveObject {
     this.categories,
     this.tags,
     this.frontmatterEdited = false,
+    this.siteFields,
   });
 
   /// Create a new draft for a brand new post
@@ -136,6 +140,7 @@ class LocalDraft extends HiveObject {
     List<String>? categories,
     List<String>? tags,
     bool? frontmatterEdited,
+    Map<String, String>? siteFields,
   }) {
     return LocalDraft(
       id: id,
@@ -152,13 +157,19 @@ class LocalDraft extends HiveObject {
       layout: layout ?? this.layout,
       categories: categories ?? this.categories,
       tags: tags ?? this.tags,
+      siteFields: siteFields ?? this.siteFields,
       frontmatterEdited: frontmatterEdited ?? this.frontmatterEdited,
     );
   }
 
   /// Check if draft has meaningful content worth saving
   bool get hasContent =>
-      title.trim().isNotEmpty || bodyContent.trim().isNotEmpty;
+      title.trim().isNotEmpty ||
+      bodyContent.trim().isNotEmpty ||
+      (siteFields?.entries.any(
+            (field) => field.key != 'directory' && field.value.isNotEmpty,
+          ) ??
+          false);
 
   /// Get a preview excerpt from body content
   String get excerpt {

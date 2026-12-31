@@ -32,13 +32,14 @@ class LocalDraftAdapter extends TypeAdapter<LocalDraft> {
       categories: (fields[12] as List?)?.cast<String>(),
       tags: (fields[13] as List?)?.cast<String>(),
       frontmatterEdited: fields[14] == null ? false : fields[14] as bool,
+      siteFields: (fields[15] as Map?)?.cast<String, String>(),
     );
   }
 
   @override
   void write(BinaryWriter writer, LocalDraft obj) {
     writer
-      ..writeByte(15)
+      ..writeByte(16)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -68,7 +69,9 @@ class LocalDraftAdapter extends TypeAdapter<LocalDraft> {
       ..writeByte(13)
       ..write(obj.tags)
       ..writeByte(14)
-      ..write(obj.frontmatterEdited);
+      ..write(obj.frontmatterEdited)
+      ..writeByte(15)
+      ..write(obj.siteFields);
   }
 
   @override

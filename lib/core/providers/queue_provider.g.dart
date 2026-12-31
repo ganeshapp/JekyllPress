@@ -66,7 +66,7 @@ final publishQueueServiceProvider =
 // ignore: unused_element
 typedef PublishQueueServiceRef = AutoDisposeProviderRef<PublishQueueService>;
 String _$publishQueueNotifierHash() =>
-    r'3366869301135546703f60e21f4b87768e99651f';
+    r'cc0620f0a2a5b71e9e23e3ae5ffb7d6a0092bb6a';
 
 /// Offline publish queue: holds posts the user chose to 'publish when
 /// online' and flushes them FIFO through the existing PublishService

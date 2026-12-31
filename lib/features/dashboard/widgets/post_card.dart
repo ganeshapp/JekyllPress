@@ -15,6 +15,7 @@ class PostCard extends StatelessWidget {
   /// Overflow-menu actions; the menu only appears when at least one is
   /// provided
   final VoidCallback? onViewPost;
+  final VoidCallback? onDuplicate;
   final VoidCallback? onPromote;
   final VoidCallback? onDelete;
 
@@ -25,11 +26,15 @@ class PostCard extends StatelessWidget {
     this.isRemoteDraft = false,
     this.onViewPost,
     this.onPromote,
+    this.onDuplicate,
     this.onDelete,
   });
 
   bool get _hasMenu =>
-      onViewPost != null || onPromote != null || onDelete != null;
+      onViewPost != null ||
+      onPromote != null ||
+      onDuplicate != null ||
+      onDelete != null;
 
   @override
   Widget build(BuildContext context) {
@@ -47,9 +52,10 @@ class PostCard extends StatelessWidget {
               color: scheme.surfaceContainer,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: isRemoteDraft
-                    ? scheme.primary.withAlpha(60)
-                    : scheme.outline.withAlpha(80),
+                color:
+                    isRemoteDraft
+                        ? scheme.primary.withAlpha(60)
+                        : scheme.outline.withAlpha(80),
                 width: 1,
               ),
             ),
@@ -136,10 +142,7 @@ class PostCard extends StatelessWidget {
       label: context.l10n.draftOnGitHubSemantics,
       child: Container(
         margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.symmetric(
-          horizontal: 8,
-          vertical: 3,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
           color: scheme.primary.withAlpha(30),
           borderRadius: BorderRadius.circular(4),
@@ -147,11 +150,7 @@ class PostCard extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.cloud_queue_rounded,
-              size: 14,
-              color: scheme.primary,
-            ),
+            Icon(Icons.cloud_queue_rounded, size: 14, color: scheme.primary),
             const SizedBox(width: 4),
             Text(
               context.l10n.draftBadge,
@@ -184,54 +183,68 @@ class PostCard extends StatelessWidget {
           switch (value) {
             case 'view':
               onViewPost?.call();
+            case 'duplicate':
+              onDuplicate?.call();
             case 'promote':
               onPromote?.call();
             case 'delete':
               onDelete?.call();
           }
         },
-        itemBuilder: (context) => [
-          if (onViewPost != null)
-            PopupMenuItem(
-              value: 'view',
-              child: Row(
-                children: [
-                  const Icon(Icons.open_in_new_rounded, size: 20),
-                  const SizedBox(width: 12),
-                  Text(context.l10n.viewPostAction),
-                ],
-              ),
-            ),
-          if (onPromote != null)
-            PopupMenuItem(
-              value: 'promote',
-              child: Row(
-                children: [
-                  const Icon(Icons.publish_rounded, size: 20),
-                  const SizedBox(width: 12),
-                  Text(context.l10n.promoteToPostAction),
-                ],
-              ),
-            ),
-          if (onDelete != null)
-            PopupMenuItem(
-              value: 'delete',
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.delete_outline_rounded,
-                    size: 20,
-                    color: scheme.error,
+        itemBuilder:
+            (context) => [
+              if (onViewPost != null)
+                PopupMenuItem(
+                  value: 'view',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.open_in_new_rounded, size: 20),
+                      const SizedBox(width: 12),
+                      Text(context.l10n.viewPostAction),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  Text(
-                    context.l10n.deleteFromGitHubAction,
-                    style: TextStyle(color: scheme.error),
+                ),
+              if (onDuplicate != null)
+                const PopupMenuItem(
+                  value: 'duplicate',
+                  child: Row(
+                    children: [
+                      Icon(Icons.copy_outlined, size: 20),
+                      SizedBox(width: 12),
+                      Text('Copy to new draft'),
+                    ],
                   ),
-                ],
-              ),
-            ),
-        ],
+                ),
+              if (onPromote != null)
+                PopupMenuItem(
+                  value: 'promote',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.publish_rounded, size: 20),
+                      const SizedBox(width: 12),
+                      Text(context.l10n.promoteToPostAction),
+                    ],
+                  ),
+                ),
+              if (onDelete != null)
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: scheme.error,
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        context.l10n.deleteFromGitHubAction,
+                        style: TextStyle(color: scheme.error),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
       ),
     );
   }
@@ -251,20 +264,16 @@ class PostCard extends StatelessWidget {
     final child = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(
-          icon,
-          size: 12,
-          color: scheme.onSurfaceVariant.withAlpha(180),
-        ),
+        Icon(icon, size: 12, color: scheme.onSurfaceVariant.withAlpha(180)),
         const SizedBox(width: 5),
         isFlexible
             ? Flexible(
-                child: Text(
-                  label,
-                  style: labelStyle,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              )
+              child: Text(
+                label,
+                style: labelStyle,
+                overflow: TextOverflow.ellipsis,
+              ),
+            )
             : Text(label, style: labelStyle),
       ],
     );

@@ -28,6 +28,13 @@ import '../widgets/post_card.dart';
 import '../widgets/empty_posts_view.dart';
 import '../../../core/utils/external_url.dart';
 
+import 'package:flutter_markdown/flutter_markdown.dart';
+import '../../../core/utils/site_profile.dart';
+import '../../editor/widgets/album_picker.dart';
+import '../../editor/widgets/site_picker.dart';
+
+part 'personal_dashboard.dart';
+
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
 
@@ -43,6 +50,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   // Client-side search over the cached posts (both tabs)
   bool _isSearching = false;
+  _Section _section = _Section.blog;
+  String? _wikiTag;
+  void _selectSection(_Section value) {
+    if (value == _Section.albums) {
+      showAlbumPicker(context, insert: false);
+      return;
+    }
+    setState(() {
+      _section = value;
+      _wikiTag = null;
+      _searchController.clear();
+      _searchQuery = '';
+      _isSearching = false;
+    });
+  }
+
+  void _setTag(String? tag) => setState(() => _wikiTag = tag);
+  bool get _personal => switch (ref.read(configNotifierProvider)) {
+    ConfigLoaded(config: final c) => c.isGappSite,
+    _ => false,
+  };
+
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
@@ -53,11 +82,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       duration: const Duration(milliseconds: 600),
       vsync: this,
     );
-    _fadeIn = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _animController, curve: Curves.easeOut),
-    );
+    _fadeIn = Tween<double>(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _animController, curve: Curves.easeOut));
     _animController.forward();
-    
+
     _tabController = TabController(length: 2, vsync: this);
   }
 
@@ -84,7 +114,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     await ref.read(postsNotifierProvider.notifier).refresh();
   }
 
-  Future<void> _navigateToEditor([BlogPost? post]) async {
+  Future<void> _navigateToEditor([BlogPost? post, String? directory]) async {
+    if (_personal && post != null && isRoundup(post.filePath)) {
+      await _readIssue(post);
+      return;
+    }
     LocalDraft? resumeDraft;
 
     // Before opening a published post, check for unpublished edits so a
@@ -92,8 +126,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     if (post != null) {
       final draftsNotifier = ref.read(draftsNotifierProvider.notifier);
       final existingDraft = draftsNotifier.getDraftForPost(post);
-      final hasDivergingEdits = existingDraft != null &&
-          (existingDraft.title != post.title ||
+      final hasDivergingEdits =
+          existingDraft != null &&
+          (existingDraft.frontmatterEdited ||
+              existingDraft.siteFields?.isNotEmpty == true ||
+              existingDraft.title != post.title ||
               existingDraft.bodyContent != post.bodyContent);
 
       if (hasDivergingEdits) {
@@ -108,37 +145,58 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     }
 
     if (!mounted) return;
-    Navigator.of(context).push(
-      PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) => EditorScreen(
-          post: post,
-          resumeDraft: resumeDraft,
-        ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          const begin = Offset(0.0, 0.05);
-          const end = Offset.zero;
-          const curve = Curves.easeOutCubic;
-          
-          var tween = Tween(begin: begin, end: end).chain(CurveTween(curve: curve));
-          var fadeTween = Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: curve));
-          
-          return SlideTransition(
-            position: animation.drive(tween),
-            child: FadeTransition(
-              opacity: animation.drive(fadeTween),
-              child: child,
-            ),
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 300),
-      ),
-    ).then((_) {
-      // Refresh drafts when returning from editor
-      ref.read(draftsNotifierProvider.notifier).refresh();
-    });
+    Navigator.of(context)
+        .push(
+          PageRouteBuilder(
+            pageBuilder:
+                (context, animation, secondaryAnimation) => EditorScreen(
+                  post: post,
+                  resumeDraft: resumeDraft,
+                  newDirectory: directory,
+                ),
+            transitionsBuilder: (
+              context,
+              animation,
+              secondaryAnimation,
+              child,
+            ) {
+              const begin = Offset(0.0, 0.05);
+              const end = Offset.zero;
+              const curve = Curves.easeOutCubic;
+
+              var tween = Tween(
+                begin: begin,
+                end: end,
+              ).chain(CurveTween(curve: curve));
+              var fadeTween = Tween(
+                begin: 0.0,
+                end: 1.0,
+              ).chain(CurveTween(curve: curve));
+
+              return SlideTransition(
+                position: animation.drive(tween),
+                child: FadeTransition(
+                  opacity: animation.drive(fadeTween),
+                  child: child,
+                ),
+              );
+            },
+            transitionDuration: const Duration(milliseconds: 300),
+          ),
+        )
+        .then((_) {
+          // Refresh drafts when returning from editor
+          ref.read(draftsNotifierProvider.notifier).refresh();
+        });
   }
 
   void _navigateToEditorWithDraft(LocalDraft draft) {
+    if (_personal && isRoundup(draft.originalFilePath)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text(roundupReadOnly)));
+      return;
+    }
     // Convert draft to BlogPost for the editor
     BlogPost? post;
     if (draft.isEditingExisting) {
@@ -152,35 +210,47 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         bodyContent: draft.bodyContent,
       );
     }
-    
-    Navigator.of(context).push(
-      PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) => EditorScreen(
-          post: post,
-          resumeDraft: draft,
-        ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          const begin = Offset(0.0, 0.05);
-          const end = Offset.zero;
-          const curve = Curves.easeOutCubic;
-          
-          var tween = Tween(begin: begin, end: end).chain(CurveTween(curve: curve));
-          var fadeTween = Tween(begin: 0.0, end: 1.0).chain(CurveTween(curve: curve));
-          
-          return SlideTransition(
-            position: animation.drive(tween),
-            child: FadeTransition(
-              opacity: animation.drive(fadeTween),
-              child: child,
-            ),
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 300),
-      ),
-    ).then((_) {
-      // Refresh drafts when returning from editor
-      ref.read(draftsNotifierProvider.notifier).refresh();
-    });
+
+    Navigator.of(context)
+        .push(
+          PageRouteBuilder(
+            pageBuilder:
+                (context, animation, secondaryAnimation) =>
+                    EditorScreen(post: post, resumeDraft: draft),
+            transitionsBuilder: (
+              context,
+              animation,
+              secondaryAnimation,
+              child,
+            ) {
+              const begin = Offset(0.0, 0.05);
+              const end = Offset.zero;
+              const curve = Curves.easeOutCubic;
+
+              var tween = Tween(
+                begin: begin,
+                end: end,
+              ).chain(CurveTween(curve: curve));
+              var fadeTween = Tween(
+                begin: 0.0,
+                end: 1.0,
+              ).chain(CurveTween(curve: curve));
+
+              return SlideTransition(
+                position: animation.drive(tween),
+                child: FadeTransition(
+                  opacity: animation.drive(fadeTween),
+                  child: child,
+                ),
+              );
+            },
+            transitionDuration: const Duration(milliseconds: 300),
+          ),
+        )
+        .then((_) {
+          // Refresh drafts when returning from editor
+          ref.read(draftsNotifierProvider.notifier).refresh();
+        });
   }
 
   /// Ask whether to resume or discard unpublished edits for a post.
@@ -188,26 +258,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Future<bool?> _confirmResumeDraft(LocalDraft draft) {
     return showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.unpublishedEditsTitle),
-        content: Text(
-          context.l10n
-              .unpublishedEditsBody(_formatTimeAgo(draft.lastModified)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.unpublishedEditsTitle),
+            content: Text(
+              context.l10n.unpublishedEditsBody(
+                _formatTimeAgo(draft.lastModified),
+              ),
             ),
-            child: Text(context.l10n.discardEdits),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.discardEdits),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(context.l10n.resumeMyEdits),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(context.l10n.resumeMyEdits),
-          ),
-        ],
-      ),
     );
   }
 
@@ -221,8 +293,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final user = authState is AuthAuthenticated ? authState.user : null;
     final config = configState is ConfigLoaded ? configState.config : null;
-    final draftsCount = draftsState.drafts.length +
-        _remoteDrafts(postsState, config).length;
+    final draftsCount =
+        draftsState.drafts.length + _remoteDrafts(postsState, config).length;
 
     return Scaffold(
       body: Container(
@@ -237,25 +309,36 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   const DeploymentBanner(),
                   if (_isSearching) _buildSearchBar(),
                   if (publishQueue.isNotEmpty) _buildQueueBanner(publishQueue),
-                  if (config != null && config.contentDirs.length > 1)
-                    _buildContentDirSwitcher(config),
-                  _buildTabBar(draftsCount),
-                  Expanded(
-                    child: TabBarView(
-                      controller: _tabController,
-                      children: [
-                        _buildContent(postsState, config),
-                        _buildDraftsContent(draftsState, postsState, config),
-                      ],
+                  if (config != null && config.isGappSite)
+                    Expanded(
+                      child: _personalContent(
+                        config,
+                        postsState,
+                        draftsState,
+                        draftsCount,
+                      ),
+                    )
+                  else ...[
+                    if (config != null && config.contentDirs.length > 1)
+                      _buildContentDirSwitcher(config),
+                    _buildTabBar(draftsCount),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _buildContent(postsState, config),
+                          _buildDraftsContent(draftsState, postsState, config),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
           ),
         ),
       ),
-      floatingActionButton: _buildFAB(),
+      floatingActionButton: config?.isGappSite == true ? null : _buildFAB(),
     );
   }
 
@@ -272,9 +355,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   /// Jekyll drafts synced from the configured drafts dir on GitHub
   List<BlogPost> _remoteDrafts(PostsState postsState, AppConfig? config) {
     if (config == null) return const [];
-    return _allPosts(postsState)
-        .where((p) => isRemoteDraft(p, config))
-        .toList();
+    return _allPosts(
+      postsState,
+    ).where((p) => isRemoteDraft(p, config)).toList();
   }
 
   /// Synced posts that are NOT remote drafts (the Published tab's list)
@@ -290,12 +373,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         controller: _searchController,
         autofocus: true,
         onChanged: (value) => setState(() => _searchQuery = value),
-        style: TextStyle(
-          fontSize: 14,
-          color: context.colorScheme.onSurface,
-        ),
+        style: TextStyle(fontSize: 14, color: context.colorScheme.onSurface),
         decoration: InputDecoration(
-          hintText: context.l10n.searchPostsHint,
+          hintText:
+              _personal
+                  ? 'Search ${_section.label}'
+                  : context.l10n.searchPostsHint,
           hintStyle: TextStyle(
             fontSize: 14,
             color: context.colorScheme.onSurfaceVariant.withAlpha(150),
@@ -305,24 +388,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             size: 20,
             color: context.colorScheme.onSurfaceVariant,
           ),
-          suffixIcon: _searchQuery.isNotEmpty
-              ? IconButton(
-                  icon: Icon(
-                    Icons.close_rounded,
-                    size: 18,
-                    color: context.colorScheme.onSurfaceVariant,
-                  ),
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() => _searchQuery = '');
-                  },
-                )
-              : null,
+          suffixIcon:
+              _searchQuery.isNotEmpty
+                  ? IconButton(
+                    icon: Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: context.colorScheme.onSurfaceVariant,
+                    ),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() => _searchQuery = '');
+                    },
+                  )
+                  : null,
           filled: true,
           fillColor: context.colorScheme.surfaceContainer,
           isDense: true,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 10,
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: BorderSide.none,
@@ -351,9 +437,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       decoration: BoxDecoration(
         color: context.colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: context.colorScheme.outline.withAlpha(80),
-        ),
+        border: Border.all(color: context.colorScheme.outline.withAlpha(80)),
       ),
       child: TabBar(
         controller: _tabController,
@@ -366,10 +450,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         dividerColor: Colors.transparent,
         labelColor: context.colorScheme.onPrimary,
         unselectedLabelColor: context.colorScheme.onSurfaceVariant,
-        labelStyle: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-        ),
+        labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         unselectedLabelStyle: const TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w500,
@@ -381,7 +462,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               children: [
                 const Icon(Icons.cloud_done_rounded, size: 18),
                 const SizedBox(width: 8),
-                Text(context.l10n.tabPublished),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(context.l10n.tabPublished),
+                  ),
+                ),
               ],
             ),
           ),
@@ -391,11 +477,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               children: [
                 const Icon(Icons.edit_note_rounded, size: 18),
                 const SizedBox(width: 8),
-                Text(context.l10n.tabDrafts),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(context.l10n.tabDrafts),
+                  ),
+                ),
                 if (draftsCount > 0) ...[
                   const SizedBox(width: 6),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
                       color: context.colorScheme.primary.withAlpha(40),
                       borderRadius: BorderRadius.circular(10),
@@ -455,10 +549,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   children: [
                     Flexible(
                       child: Text(
-                        config?.repoName ?? context.l10n.blogFallbackTitle,
+                        config?.isGappSite == true
+                            ? 'gapp.in'
+                            : config?.repoName ??
+                                context.l10n.blogFallbackTitle,
                         style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
+                          fontWeight: FontWeight.w700,
+                        ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -479,16 +576,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   Text(
                     syncLabel,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontSize: 12,
-                          color: context.colorScheme.primary,
-                        ),
+                      fontSize: 12,
+                      color: context.colorScheme.primary,
+                    ),
                   )
                 else if (config != null)
                   Text(
                     '${config.repoOwner} · ${config.branch}',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontSize: 12,
-                        ),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium?.copyWith(fontSize: 12),
                   ),
               ],
             ),
@@ -498,9 +595,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               _isSearching ? Icons.search_off_rounded : Icons.search_rounded,
             ),
             color:
-                _isSearching ? context.colorScheme.primary : context.colorScheme.onSurfaceVariant,
-            tooltip: context.l10n.searchPostsTooltip,
-            onPressed: _toggleSearch,
+                _isSearching
+                    ? context.colorScheme.primary
+                    : context.colorScheme.onSurfaceVariant,
+            tooltip:
+                config?.isGappSite == true
+                    ? 'Search gapp.in'
+                    : context.l10n.searchPostsTooltip,
+            onPressed: config?.isGappSite == true ? _searchSite : _toggleSearch,
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
@@ -514,60 +616,61 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               color: context.colorScheme.onSurfaceVariant,
             ),
             tooltip: context.l10n.moreOptionsTooltip,
-            itemBuilder: (context) => [
-              if (config != null && config.siteUrl.isNotEmpty)
-                PopupMenuItem(
-                  value: 'open_site',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.open_in_new_rounded, size: 20),
-                      const SizedBox(width: 12),
-                      Text(context.l10n.menuOpenSite),
-                    ],
+            itemBuilder:
+                (context) => [
+                  if (config != null && config.siteUrl.isNotEmpty)
+                    PopupMenuItem(
+                      value: 'open_site',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.open_in_new_rounded, size: 20),
+                          const SizedBox(width: 12),
+                          Text(context.l10n.menuOpenSite),
+                        ],
+                      ),
+                    ),
+                  PopupMenuItem(
+                    value: 'change_repo',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.swap_horiz_rounded, size: 20),
+                        const SizedBox(width: 12),
+                        Text(context.l10n.menuChangeRepository),
+                      ],
+                    ),
                   ),
-                ),
-              PopupMenuItem(
-                value: 'change_repo',
-                child: Row(
-                  children: [
-                    const Icon(Icons.swap_horiz_rounded, size: 20),
-                    const SizedBox(width: 12),
-                    Text(context.l10n.menuChangeRepository),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'theme',
-                child: Row(
-                  children: [
-                    const Icon(Icons.brightness_6_rounded, size: 20),
-                    const SizedBox(width: 12),
-                    Text(context.l10n.themeLabel),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'about',
-                child: Row(
-                  children: [
-                    const Icon(Icons.info_outline_rounded, size: 20),
-                    const SizedBox(width: 12),
-                    Text(context.l10n.aboutLabel),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    const Icon(Icons.logout_rounded, size: 20),
-                    const SizedBox(width: 12),
-                    Text(context.l10n.logoutLabel),
-                  ],
-                ),
-              ),
-            ],
+                  PopupMenuItem(
+                    value: 'theme',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.brightness_6_rounded, size: 20),
+                        const SizedBox(width: 12),
+                        Text(context.l10n.themeLabel),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'about',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline_rounded, size: 20),
+                        const SizedBox(width: 12),
+                        Text(context.l10n.aboutLabel),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'logout',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.logout_rounded, size: 20),
+                        const SizedBox(width: 12),
+                        Text(context.l10n.logoutLabel),
+                      ],
+                    ),
+                  ),
+                ],
             onSelected: (value) async {
               if (value == 'logout') {
                 await _confirmLogout();
@@ -579,9 +682,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 await _showThemePicker();
               } else if (value == 'about') {
                 Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) => const AboutScreen(),
-                  ),
+                  MaterialPageRoute(builder: (context) => const AboutScreen()),
                 );
               }
             },
@@ -597,32 +698,42 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final current = ref.read(themeModeNotifierProvider);
     final selected = await showDialog<ThemeMode>(
       context: context,
-      builder: (context) => SimpleDialog(
-        title: Text(context.l10n.themeLabel),
-        children: [
-          for (final (mode, label, icon) in [
-            (
-              ThemeMode.system,
-              context.l10n.themeSystemDefault,
-              Icons.brightness_auto_rounded
-            ),
-            (ThemeMode.light, context.l10n.themeLight, Icons.light_mode_rounded),
-            (ThemeMode.dark, context.l10n.themeDark, Icons.dark_mode_rounded),
-          ])
-            ListTile(
-              leading: Icon(icon),
-              title: Text(label),
-              trailing: mode == current
-                  ? Icon(
-                      Icons.check_rounded,
-                      color: context.colorScheme.primary,
-                    )
-                  : null,
-              selected: mode == current,
-              onTap: () => Navigator.pop(context, mode),
-            ),
-        ],
-      ),
+      builder:
+          (context) => SimpleDialog(
+            title: Text(context.l10n.themeLabel),
+            children: [
+              for (final (mode, label, icon) in [
+                (
+                  ThemeMode.system,
+                  context.l10n.themeSystemDefault,
+                  Icons.brightness_auto_rounded,
+                ),
+                (
+                  ThemeMode.light,
+                  context.l10n.themeLight,
+                  Icons.light_mode_rounded,
+                ),
+                (
+                  ThemeMode.dark,
+                  context.l10n.themeDark,
+                  Icons.dark_mode_rounded,
+                ),
+              ])
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(label),
+                  trailing:
+                      mode == current
+                          ? Icon(
+                            Icons.check_rounded,
+                            color: context.colorScheme.primary,
+                          )
+                          : null,
+                  selected: mode == current,
+                  onTap: () => Navigator.pop(context, mode),
+                ),
+            ],
+          ),
     );
     if (selected == null || selected == current) return;
     await ref.read(themeModeNotifierProvider.notifier).setMode(selected);
@@ -634,23 +745,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Future<void> _confirmLogout() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.logoutDialogTitle),
-        content: Text(context.l10n.logoutDialogBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.commonCancel),
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.logoutDialogTitle),
+            content: Text(context.l10n.logoutDialogBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.logoutLabel),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
-            ),
-            child: Text(context.l10n.logoutLabel),
-          ),
-        ],
-      ),
     );
 
     if (confirmed != true) return;
@@ -672,11 +784,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     );
     if (saved != true || !mounted) return;
 
-    final newConfig =
-        ref.read(configNotifierProvider.notifier).currentConfig;
+    final newConfig = ref.read(configNotifierProvider.notifier).currentConfig;
     if (newConfig == null) return;
 
-    final repoChanged = newConfig.repoOwner != config.repoOwner ||
+    final repoChanged =
+        newConfig.repoOwner != config.repoOwner ||
         newConfig.repoName != config.repoName ||
         newConfig.branch != config.branch;
     if (repoChanged) {
@@ -691,8 +803,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     if (postsState is PostsLoaded &&
         postsState.isRefreshing &&
         postsState.syncTotal != null) {
-      return context.l10n
-          .syncingProgress(postsState.syncDone ?? 0, postsState.syncTotal!);
+      return context.l10n.syncingProgress(
+        postsState.syncDone ?? 0,
+        postsState.syncTotal!,
+      );
     }
     return null;
   }
@@ -715,9 +829,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   fontFamily: 'monospace',
-                  color: dir == config.activeContentDir
-                      ? context.colorScheme.onPrimary
-                      : context.colorScheme.onSurfaceVariant,
+                  color:
+                      dir == config.activeContentDir
+                          ? context.colorScheme.onPrimary
+                          : context.colorScheme.onSurfaceVariant,
                 ),
                 selected: dir == config.activeContentDir,
                 selectedColor: context.colorScheme.primary,
@@ -762,9 +877,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Widget _buildContent(PostsState postsState, AppConfig? config) {
     return switch (postsState) {
       PostsInitial() => _buildLoadingView(),
-      PostsLoading(cachedPosts: final cached) => cached.isEmpty
-          ? _buildLoadingView()
-          : _buildFilteredPostsList(cached, config),
+      PostsLoading(cachedPosts: final cached) =>
+        cached.isEmpty
+            ? _buildLoadingView()
+            : _buildFilteredPostsList(cached, config),
       PostsLoaded(
         posts: final posts,
         isRefreshing: final isRefreshing,
@@ -777,17 +893,18 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             ? (isRefreshing
                 ? _buildLoadingView(_syncProgressLabel(postsState))
                 : EmptyPostsView(
-                    postsFolder: config?.activeContentDir ?? '_posts',
-                  ))
+                  postsFolder: config?.activeContentDir ?? '_posts',
+                ))
             : _buildFilteredPostsList(
-                posts,
-                config,
-                errorMessage: syncError,
-                lastSynced: lastSynced,
-              ),
-      PostsError(message: final msg, cachedPosts: final cached) => cached.isEmpty
-          ? _buildErrorView(msg)
-          : _buildFilteredPostsList(cached, config, errorMessage: msg),
+              posts,
+              config,
+              errorMessage: syncError,
+              lastSynced: lastSynced,
+            ),
+      PostsError(message: final msg, cachedPosts: final cached) =>
+        cached.isEmpty
+            ? _buildErrorView(msg)
+            : _buildFilteredPostsList(cached, config, errorMessage: msg),
     };
   }
 
@@ -925,11 +1042,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     return PostCard(
       post: post,
       onTap: () => _navigateToEditor(post),
-      onViewPost: canAct &&
-              post.fileName != null &&
-              (config?.siteUrl.isNotEmpty ?? false)
-          ? () => _openPostUrl(post, config!)
-          : null,
+      onDuplicate:
+          config?.isGappSite == true ? () => _duplicatePost(post) : null,
+      onViewPost:
+          canAct &&
+                  post.fileName != null &&
+                  (config?.siteUrl.isNotEmpty ?? false)
+              ? () => _openPostUrl(post, config!)
+              : null,
       onDelete: canAct ? () => _confirmDeleteFromGitHub(post) : null,
     );
   }
@@ -960,15 +1080,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           Text(
             context.l10n.noPostsMatch,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: context.colorScheme.onSurface,
-                ),
+              color: context.colorScheme.onSurface,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
             context.l10n.tryDifferentSearch,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.colorScheme.onSurfaceVariant,
-                ),
+              color: context.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -984,17 +1104,20 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   /// Open the post's public URL built from the site config and the
   /// site's permalink pattern
   void _openPostUrl(BlogPost post, AppConfig config) {
-    final categories = post.rawFrontmatter == null
-        ? const <String>[]
-        : FrontmatterParser.parseFields(post.rawFrontmatter!).categories;
-    final url = buildPostUrl(
-      siteUrl: config.siteUrl,
-      baseurl: config.baseurl,
-      permalinkPattern: config.permalinkPattern,
-      fileName: post.fileName!,
-      date: post.dateTime,
-      categories: categories,
-    );
+    final categories =
+        post.rawFrontmatter == null
+            ? const <String>[]
+            : FrontmatterParser.parseFields(post.rawFrontmatter!).categories;
+    final url =
+        gappUrl(config, post.filePath ?? '', null, post.rawFrontmatter) ??
+        buildPostUrl(
+          siteUrl: config.siteUrl,
+          baseurl: config.baseurl,
+          permalinkPattern: config.permalinkPattern,
+          fileName: post.fileName!,
+          date: post.dateTime,
+          categories: categories,
+        );
     if (url != null) _launchExternal(url);
   }
 
@@ -1005,23 +1128,24 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
         post.fileName ?? post.filePath ?? context.l10n.thisPostFallback;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.deleteFromGitHubTitle),
-        content: Text(context.l10n.deleteFromGitHubBody(fileName)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.commonCancel),
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.deleteFromGitHubTitle),
+            content: Text(context.l10n.deleteFromGitHubBody(fileName)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.commonDelete),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
-            ),
-            child: Text(context.l10n.commonDelete),
-          ),
-        ],
-      ),
     );
     if (confirmed != true || !mounted) return;
 
@@ -1065,24 +1189,27 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.promoteDialogTitle),
-        content: Text(context.l10n.promoteDialogBody(
-          fileName,
-          config.draftsPath,
-          config.activeContentDir,
-        )),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.commonCancel),
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.promoteDialogTitle),
+            content: Text(
+              context.l10n.promoteDialogBody(
+                fileName,
+                config.draftsPath,
+                config.activeContentDir,
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(context.l10n.promoteAction),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(context.l10n.promoteAction),
-          ),
-        ],
-      ),
     );
     if (confirmed != true || !mounted) return;
 
@@ -1124,9 +1251,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       decoration: BoxDecoration(
         color: context.colorScheme.error.withAlpha(20),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: context.colorScheme.error.withAlpha(50),
-        ),
+        border: Border.all(color: context.colorScheme.error.withAlpha(50)),
       ),
       child: Row(
         children: [
@@ -1140,9 +1265,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             child: Text(
               context.l10n.syncFailedShowingCached,
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: context.colorScheme.error,
-                    fontSize: 13,
-                  ),
+                color: context.colorScheme.error,
+                fontSize: 13,
+              ),
             ),
           ),
           TextButton(
@@ -1180,9 +1305,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
       decoration: BoxDecoration(
         color: context.colorScheme.primary.withAlpha(20),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: context.colorScheme.primary.withAlpha(50),
-        ),
+        border: Border.all(color: context.colorScheme.primary.withAlpha(50)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1201,9 +1324,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                       ? context.l10n.queueWaitingCount(waitingCount)
                       : context.l10n.queueFailedCount(failed.length),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: context.colorScheme.primary,
-                        fontSize: 13,
-                      ),
+                    color: context.colorScheme.primary,
+                    fontSize: 13,
+                  ),
                 ),
               ),
               TextButton(
@@ -1227,33 +1350,33 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   item.title.isEmpty ? context.l10n.commonUntitled : item.title,
                 ),
                 child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      color: context.colorScheme.error,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        context.l10n.couldNotPublishTapToEdit(
-                          item.title.isEmpty
-                              ? context.l10n.commonUntitled
-                              : item.title,
-                        ),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: context.colorScheme.error,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        color: context.colorScheme.error,
+                        size: 16,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.l10n.couldNotPublishTapToEdit(
+                            item.title.isEmpty
+                                ? context.l10n.commonUntitled
+                                : item.title,
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: context.colorScheme.error,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               ),
             ),
         ],
@@ -1265,32 +1388,48 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   /// restored, removing it from the queue. The safety-net draft is the
   /// content source; when it is gone, one is rebuilt from the queue item.
   Future<void> _reopenQueuedItem(QueuedPublish item) async {
+    if (_personal && isRoundup(item.originalPath)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text(roundupReadOnly)));
+      return;
+    }
     final draftsNotifier = ref.read(draftsNotifierProvider.notifier);
-    var draft = item.safetyDraftId == null
-        ? null
-        : draftsNotifier.getDraft(item.safetyDraftId!);
+    var draft =
+        item.safetyDraftId == null
+            ? null
+            : draftsNotifier.getDraft(item.safetyDraftId!);
     if (draft == null) {
-      draft = item.isUpdate
-          ? LocalDraft.fromExistingPost(
-              id: 'draft_edit_${item.originalFileName ?? item.id}',
-              title: item.title,
-              bodyContent: item.bodyContent,
-              sha: item.originalSha ?? '',
-              fileName: item.originalFileName ?? '',
-              date: item.originalDate ?? '',
-              rawFrontmatter: item.originalFrontmatter,
-              filePath: item.originalPath,
-            )
-          : LocalDraft.newDraft(
-              id: 'draft_${DateTime.now().millisecondsSinceEpoch}',
-              title: item.title,
-              bodyContent: item.bodyContent,
-            );
+      draft =
+          item.isUpdate
+              ? LocalDraft.fromExistingPost(
+                id:
+                    'draft_edit_${item.originalPath ?? item.originalFileName ?? item.id}',
+                title: item.title,
+                bodyContent: item.bodyContent,
+                sha: item.originalSha ?? '',
+                fileName: item.originalFileName ?? '',
+                date: item.originalDate ?? '',
+                rawFrontmatter: item.originalFrontmatter,
+                filePath: item.originalPath,
+              )
+              : LocalDraft.newDraft(
+                id: 'draft_${DateTime.now().millisecondsSinceEpoch}',
+                title: item.title,
+                bodyContent: item.bodyContent,
+              );
+      draft = draft.copyWith(
+        siteFields: item.siteFields,
+        publishDate: item.publishDate,
+        tags: item.tags,
+        layout: item.layout,
+        categories: item.categories,
+        frontmatterEdited:
+            item.tags != null || item.layout != null || item.categories != null,
+      );
       await draftsNotifier.saveDraft(draft);
     }
-    await ref
-        .read(publishQueueNotifierProvider.notifier)
-        .removeItem(item.id);
+    await ref.read(publishQueueNotifierProvider.notifier).removeItem(item.id);
     if (!mounted) return;
     _navigateToEditorWithDraft(draft);
   }
@@ -1318,9 +1457,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   ) {
     if (draftsState.isLoading) {
       return Center(
-        child: CircularProgressIndicator(
-          color: context.colorScheme.primary,
-        ),
+        child: CircularProgressIndicator(color: context.colorScheme.primary),
       );
     }
 
@@ -1351,8 +1488,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           if (visibleRemote.isNotEmpty) ...[
             _buildDraftsSectionHeader(
               Icons.cloud_queue_rounded,
-              context.l10n
-                  .draftsOnGitHubSection(config?.draftsPath ?? '_drafts'),
+              context.l10n.draftsOnGitHubSection(
+                config?.draftsPath ?? '_drafts',
+              ),
             ),
             for (final draft in visibleRemote) _buildRemoteDraftCard(draft),
           ],
@@ -1372,9 +1510,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final q = _searchQuery.trim().toLowerCase();
     if (q.isEmpty) return drafts;
     return drafts
-        .where((d) =>
-            d.title.toLowerCase().contains(q) ||
-            d.bodyContent.toLowerCase().contains(q))
+        .where(
+          (d) =>
+              d.title.toLowerCase().contains(q) ||
+              d.bodyContent.toLowerCase().contains(q),
+        )
         .toList();
   }
 
@@ -1424,15 +1564,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           Text(
             context.l10n.noDraftsYet,
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: context.colorScheme.onSurface,
-                ),
+              color: context.colorScheme.onSurface,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
             context.l10n.draftsEmptyBody,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: context.colorScheme.onSurfaceVariant,
-                ),
+              color: context.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -1465,26 +1605,34 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                 Row(
                   children: [
                     Semantics(
-                      label: isEditingExisting
-                          ? context.l10n.draftStatusEditingSemantics
-                          : context.l10n.draftStatusNewSemantics,
+                      label:
+                          isEditingExisting
+                              ? context.l10n.draftStatusEditingSemantics
+                              : context.l10n.draftStatusNewSemantics,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
                         decoration: BoxDecoration(
-                          color: isEditingExisting
-                              ? context.appColors.info.withAlpha(30)
-                              : context.colorScheme.primary.withAlpha(30),
+                          color:
+                              isEditingExisting
+                                  ? context.appColors.info.withAlpha(30)
+                                  : context.colorScheme.primary.withAlpha(30),
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              isEditingExisting ? Icons.edit_rounded : Icons.fiber_new_rounded,
+                              isEditingExisting
+                                  ? Icons.edit_rounded
+                                  : Icons.fiber_new_rounded,
                               size: 12,
-                              color: isEditingExisting
-                                  ? context.appColors.info
-                                  : context.colorScheme.primary,
+                              color:
+                                  isEditingExisting
+                                      ? context.appColors.info
+                                      : context.colorScheme.primary,
                             ),
                             const SizedBox(width: 4),
                             Text(
@@ -1494,9 +1642,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: isEditingExisting
-                                    ? context.appColors.info
-                                    : context.colorScheme.primary,
+                                color:
+                                    isEditingExisting
+                                        ? context.appColors.info
+                                        : context.colorScheme.primary,
                               ),
                             ),
                           ],
@@ -1531,10 +1680,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
                   style: TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w600,
-                    color: draft.title.isEmpty
-                        ? context.colorScheme.onSurfaceVariant
-                        : context.colorScheme.onSurface,
-                    fontStyle: draft.title.isEmpty ? FontStyle.italic : FontStyle.normal,
+                    color:
+                        draft.title.isEmpty
+                            ? context.colorScheme.onSurfaceVariant
+                            : context.colorScheme.onSurface,
+                    fontStyle:
+                        draft.title.isEmpty
+                            ? FontStyle.italic
+                            : FontStyle.normal,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1563,27 +1716,28 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Future<void> _confirmDeleteDraft(LocalDraft draft) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.deleteDraftDialogTitle),
-        content: Text(
-          context.l10n.deleteDraftDialogBody(
-            draft.title.isEmpty ? context.l10n.commonUntitled : draft.title,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(context.l10n.commonCancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.deleteDraftDialogTitle),
+            content: Text(
+              context.l10n.deleteDraftDialogBody(
+                draft.title.isEmpty ? context.l10n.commonUntitled : draft.title,
+              ),
             ),
-            child: Text(context.l10n.commonDelete),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.commonDelete),
+              ),
+            ],
           ),
-        ],
-      ),
     );
 
     if (confirmed == true) {

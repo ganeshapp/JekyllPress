@@ -28,11 +28,26 @@ import '../../../core/utils/youtube.dart';
 import '../../../l10n/l10n.dart';
 import '../../../core/utils/external_url.dart';
 
+import '../../../core/utils/site_profile.dart';
+import '../../../core/utils/permalink.dart';
+import '../widgets/album_picker.dart';
+import '../widgets/site_picker.dart';
+import '../widgets/youtube_dialog.dart';
+import '../widgets/now_sections.dart';
+
+part 'page_details.dart';
+
 class EditorScreen extends ConsumerStatefulWidget {
   final BlogPost? post;
   final LocalDraft? resumeDraft;
 
-  const EditorScreen({super.key, this.post, this.resumeDraft});
+  final String? newDirectory;
+  const EditorScreen({
+    super.key,
+    this.post,
+    this.resumeDraft,
+    this.newDirectory,
+  });
 
   @override
   ConsumerState<EditorScreen> createState() => _EditorScreenState();
@@ -47,9 +62,63 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   final ScrollController _bodyScrollController = ScrollController();
   final UndoHistoryController _undoController = UndoHistoryController();
 
-  bool get isNewPost => widget.post == null &&
+  bool get isNewPost =>
+      widget.post == null &&
       (widget.resumeDraft == null || !widget.resumeDraft!.isEditingExisting);
   bool _isInitialized = false;
+  bool _personal = false;
+  final _changes = <String, String>{};
+  Map<String, String> _originalFields = {};
+  String get _path =>
+      widget.post?.filePath ?? widget.resumeDraft?.originalFilePath ?? '';
+  String get _directory =>
+      _path.isNotEmpty
+          ? _path.split('/').first
+          : _changes['directory'] ?? '_posts';
+  bool get _collection => _personal && siteCollections.contains(_directory);
+  bool get _now => _personal && _path == 'now.md';
+  bool get _index => _personal && _path == 'wiki/index.md';
+  bool get _canRename => isNewPost || _collection;
+  String get _publishBody =>
+      _now
+          ? stampNow(_bodyController.text, DateTime.now())
+          : _bodyController.text;
+  Map<String, String>? get _siteFields =>
+      !_personal
+          ? null
+          : {
+            ..._changes,
+            if (_collection &&
+                !isNewPost &&
+                _titleController.text != _originalFields['title'])
+              'title': _titleController.text,
+          };
+  String? get _pageTitle =>
+      !_personal
+          ? null
+          : _index
+          ? 'Wiki index'
+          : _now
+          ? 'Now'
+          : _directory == '_projects'
+          ? 'Project'
+          : _directory == '_wiki'
+          ? 'Wiki page'
+          : null;
+  String? get _publishedPath {
+    if (!_personal || isNewPost || _directory == '_drafts') return null;
+    return _originalFields['permalink'] ??
+        collectionUrl(_path) ??
+        (_directory == '_posts'
+            ? '/blog/${postSlugFromFileName(_path)}/'
+            : null);
+  }
+
+  String? get _cover =>
+      {..._originalFields, ..._changes}[_directory == '_projects'
+          ? 'teaser'
+          : 'image'];
+
   bool _isPickingImage = false;
   bool _isPickingVideo = false;
 
@@ -80,6 +149,16 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     super.didChangeDependencies();
     if (!_isInitialized) {
       _isInitialized = true;
+      final config = ref.read(configNotifierProvider);
+      _personal = config is ConfigLoaded && config.config.isGappSite;
+      if (_personal) {
+        _originalFields = readPageFields(widget.post?.rawFrontmatter);
+        _changes.addAll(widget.resumeDraft?.siteFields ?? const {});
+        _changes.remove('title');
+        if (isNewPost && widget.newDirectory != null) {
+          _changes['directory'] = widget.newDirectory!;
+        }
+      }
 
       // Set up text controller values immediately (no provider modification)
       if (widget.resumeDraft != null) {
@@ -106,9 +185,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         _initializeEditorProvider();
         _initializeDraftProvider();
         ref.listenManual(editorControllerProvider, (previous, next) {
-          if (previous != null && (previous.publishDate != next.publishDate ||
-              previous.layout != next.layout || previous.categories != next.categories ||
-              previous.tags != next.tags)) {
+          if (previous != null &&
+              (previous.publishDate != next.publishDate ||
+                  previous.layout != next.layout ||
+                  previous.categories != next.categories ||
+                  previous.tags != next.tags)) {
             _triggerAutoSave();
           }
         });
@@ -133,10 +214,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         title: widget.resumeDraft!.title,
         bodyContent: widget.resumeDraft!.bodyContent,
         savedDraft: widget.resumeDraft,
-        originalPost: widget.resumeDraft!.isEditingExisting ? widget.post : null,
+        originalPost:
+            widget.resumeDraft!.isEditingExisting ? widget.post : null,
         defaultLayout: config?.defaultLayout,
         defaultCategories: config?.defaultCategories ?? const [],
-        defaultTags: config?.defaultTags ?? const [],
+        defaultTags: _collection ? const [] : config?.defaultTags ?? const [],
       );
     } else if (widget.post != null) {
       controller.initializeWithPost(widget.post!);
@@ -144,7 +226,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       controller.initializeNewPost(
         defaultLayout: config?.defaultLayout,
         defaultCategories: config?.defaultCategories ?? const [],
-        defaultTags: config?.defaultTags ?? const [],
+        defaultTags: _collection ? const [] : config?.defaultTags ?? const [],
       );
     }
   }
@@ -198,6 +280,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       title: _titleController.text,
       bodyContent: _bodyController.text,
       settings: ref.read(editorControllerProvider),
+      siteFields: _siteFields,
     );
   }
 
@@ -211,6 +294,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           title: _titleController.text,
           bodyContent: _bodyController.text,
           settings: ref.read(editorControllerProvider),
+          siteFields: _siteFields,
         );
       }
     });
@@ -227,6 +311,19 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   void _onBodyChanged() {
     final text = _bodyController.text;
     if (text == _lastPushedBody) return;
+    final caret = _bodyController.selection;
+    if (_personal &&
+        text.length == _lastPushedBody.length + 1 &&
+        caret.isCollapsed &&
+        caret.start >= 2 &&
+        text.substring(caret.start - 2, caret.start) == '[[' &&
+        _bodyController.value.composing.isCollapsed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _bodyController.text == text) {
+          _handleSiteLink(trigger: caret.start - 2);
+        }
+      });
+    }
     _lastPushedBody = text;
     ref.read(editorControllerProvider.notifier).updateBody(text);
     _triggerAutoSave();
@@ -278,7 +375,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           SnackBar(
             content: Row(
               children: [
-                Icon(Icons.save_rounded, color: context.appColors.success, size: 18),
+                Icon(
+                  Icons.save_rounded,
+                  color: context.appColors.success,
+                  size: 18,
+                ),
                 const SizedBox(width: 12),
                 Text(context.l10n.draftSavedSnack),
               ],
@@ -302,7 +403,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
 
     // Read directly from the controllers - they are the source of truth
     final title = _titleController.text;
-    final bodyContent = _bodyController.text;
+    final bodyContent = _publishBody;
 
     if (title.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -322,7 +423,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     try {
       // Media referenced in the body must be settled (or explicitly
       // overridden) before the post goes live
-      if (!await _ensureMediaUploaded(bodyContent)) return;
+      if (!await _ensureMediaUploaded(
+        withPageMedia(bodyContent, _siteFields),
+      )) {
+        return;
+      }
       if (!mounted) return;
 
       // Don't fire a doomed request when the device is clearly offline -
@@ -349,7 +454,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           // front matter ('' / empty list = omit the key)
           await _saveImmediately();
           success = await publishNotifier.publishNewPost(
-            attemptId: ref.read(currentDraftNotifierProvider.notifier).currentDraft?.id,
+            attemptId:
+                ref
+                    .read(currentDraftNotifierProvider.notifier)
+                    .currentDraft
+                    ?.id,
             title: title,
             bodyContent: bodyContent,
             asDraft: asDraft,
@@ -357,6 +466,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             layout: editorState.layout,
             categories: editorState.categories,
             tags: editorState.tags,
+            siteFields: _siteFields,
           );
         } else {
           // Update existing post. Untouched settings pass null so the
@@ -370,6 +480,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             layout: settingsEdited ? editorState.layout : null,
             categories: settingsEdited ? editorState.categories : null,
             tags: settingsEdited ? editorState.tags : null,
+            siteFields: _siteFields,
             force: force,
           );
         }
@@ -380,10 +491,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           // (the user may have reopened a queued post's safety draft from
           // the Drafts tab) - drop it so the queue can't publish a
           // duplicate when connectivity returns
-          final publishedDraftId = ref
-              .read(currentDraftNotifierProvider.notifier)
-              .currentDraft
-              ?.id;
+          final publishedDraftId =
+              ref.read(currentDraftNotifierProvider.notifier).currentDraft?.id;
           if (publishedDraftId != null) {
             await ref
                 .read(publishQueueNotifierProvider.notifier)
@@ -409,9 +518,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           String? viewUrl;
           if (publishState is PublishSucceeded) {
             viewUrl = publishState.publicUrl;
-            message = asDraft
-                ? context.l10n.draftSavedToGitHub(publishState.filename)
-                : isNewPost
+            message =
+                asDraft
+                    ? context.l10n.draftSavedToGitHub(publishState.filename)
+                    : _pageTitle != null
+                    ? '$_pageTitle saved to GitHub'
+                    : isNewPost
                     ? context.l10n.postCreated(publishState.filename)
                     : context.l10n.postUpdatedSuccess;
           }
@@ -420,22 +532,28 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             SnackBar(
               content: Row(
                 children: [
-                  Icon(Icons.check_circle_rounded, color: context.appColors.success, size: 20),
+                  Icon(
+                    Icons.check_circle_rounded,
+                    color: context.appColors.success,
+                    size: 20,
+                  ),
                   const SizedBox(width: 12),
                   Expanded(child: Text(message)),
                 ],
               ),
               behavior: SnackBarBehavior.floating,
-              duration: viewUrl != null
-                  ? const Duration(seconds: 6)
-                  : const Duration(seconds: 4),
-              action: viewUrl != null
-                  ? SnackBarAction(
-                      label: context.l10n.commonView,
-                      textColor: context.colorScheme.primary,
-                      onPressed: () => _launchExternal(viewUrl!),
-                    )
-                  : null,
+              duration:
+                  viewUrl != null
+                      ? const Duration(seconds: 6)
+                      : const Duration(seconds: 4),
+              action:
+                  viewUrl != null
+                      ? SnackBarAction(
+                        label: context.l10n.commonView,
+                        textColor: context.colorScheme.primary,
+                        onPressed: () => _launchExternal(viewUrl!),
+                      )
+                      : null,
             ),
           );
 
@@ -474,7 +592,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           SnackBar(
             content: Row(
               children: [
-                Icon(Icons.error_outline_rounded, color: context.colorScheme.error, size: 20),
+                Icon(
+                  Icons.error_outline_rounded,
+                  color: context.colorScheme.error,
+                  size: 20,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -503,8 +625,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   /// Any uncertainty returns false and lets the request itself decide.
   Future<bool> _isDefinitelyOffline() async {
     try {
-      final results =
-          await ref.read(connectivityProvider).checkConnectivity();
+      final results = await ref.read(connectivityProvider).checkConnectivity();
       return results.isNotEmpty &&
           results.every((r) => r == ConnectivityResult.none);
     } catch (_) {
@@ -554,19 +675,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       id: 'queued_${DateTime.now().millisecondsSinceEpoch}',
       type: isNewPost ? QueuedPublish.typeCreate : QueuedPublish.typeUpdate,
       title: _titleController.text,
-      bodyContent: _bodyController.text,
+      bodyContent: _publishBody,
+      siteFields: _siteFields,
       asDraft: asDraft,
       createdAt: DateTime.now(),
       publishDate: editorState.publishDate,
-      layout: isNewPost
-          ? editorState.layout
-          : (settingsEdited ? editorState.layout : null),
-      categories: isNewPost
-          ? editorState.categories
-          : (settingsEdited ? editorState.categories : null),
-      tags: isNewPost
-          ? editorState.tags
-          : (settingsEdited ? editorState.tags : null),
+      layout:
+          isNewPost
+              ? editorState.layout
+              : (settingsEdited ? editorState.layout : null),
+      categories:
+          isNewPost
+              ? editorState.categories
+              : (settingsEdited ? editorState.categories : null),
+      tags:
+          isNewPost
+              ? editorState.tags
+              : (settingsEdited ? editorState.tags : null),
       originalPath: originalPost?.filePath,
       originalSha: originalPost?.sha,
       originalFileName: originalPost?.fileName,
@@ -592,8 +717,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       SnackBar(
         content: Row(
           children: [
-            Icon(Icons.schedule_send_rounded,
-                color: context.colorScheme.primary, size: 20),
+            Icon(
+              Icons.schedule_send_rounded,
+              color: context.colorScheme.primary,
+              size: 20,
+            ),
             const SizedBox(width: 12),
             Expanded(child: Text(context.l10n.queuedWillPublishWhenOnline)),
           ],
@@ -607,55 +735,59 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<_OfflineChoice?> _showOfflineDialog() {
     return showDialog<_OfflineChoice>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.offlineDialogTitle),
-        content: Text(context.l10n.offlineDialogBody),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, _OfflineChoice.keepEditing),
-            child: Text(context.l10n.keepEditing),
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.offlineDialogTitle),
+            content: Text(context.l10n.offlineDialogBody),
+            actions: [
+              TextButton(
+                onPressed:
+                    () => Navigator.pop(context, _OfflineChoice.keepEditing),
+                child: Text(context.l10n.keepEditing),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, _OfflineChoice.discard),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.discardAction),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, _OfflineChoice.queue),
+                child: Text(context.l10n.queueAndPublishWhenOnline),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _OfflineChoice.discard),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
-            ),
-            child: Text(context.l10n.discardAction),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _OfflineChoice.queue),
-            child: Text(context.l10n.queueAndPublishWhenOnline),
-          ),
-        ],
-      ),
     );
   }
 
   Future<_ConflictChoice?> _showConflictDialog() {
     return showDialog<_ConflictChoice>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.conflictDialogTitle),
-        content: Text(context.l10n.conflictDialogBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.l10n.commonCancel),
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.conflictDialogTitle),
+            content: Text(context.l10n.conflictDialogBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed:
+                    () => Navigator.pop(context, _ConflictChoice.keepBoth),
+                child: Text(context.l10n.keepBoth),
+              ),
+              TextButton(
+                onPressed:
+                    () => Navigator.pop(context, _ConflictChoice.overwrite),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.overwriteWithMyVersion),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _ConflictChoice.keepBoth),
-            child: Text(context.l10n.keepBoth),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _ConflictChoice.overwrite),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
-            ),
-            child: Text(context.l10n.overwriteWithMyVersion),
-          ),
-        ],
-      ),
     );
   }
 
@@ -671,13 +803,20 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       title: _titleController.text,
       bodyContent: _bodyController.text,
     );
+    if (_collection) {
+      myDraft.siteFields =
+          {..._originalFields, ...?_siteFields, 'directory': _directory}
+            ..remove('permalink')
+            ..remove('title');
+    }
     await ref.read(draftsNotifierProvider.notifier).saveDraft(myDraft);
     if (!mounted) return;
 
     // 2. Fetch the remote version (content + current sha)
     final configState = ref.read(configNotifierProvider);
     final config = configState is ConfigLoaded ? configState.config : null;
-    final path = originalPost.filePath ??
+    final path =
+        originalPost.filePath ??
         (originalPost.fileName != null && config != null
             ? '${ContentService.cleanDir(config.postsPath)}/${originalPost.fileName}'
             : null);
@@ -717,6 +856,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     await ref.read(currentDraftNotifierProvider.notifier).clearAfterPublish();
     if (!mounted) return;
 
+    if (_personal) {
+      _changes.clear();
+      _originalFields = readPageFields(fresh.rawFrontmatter);
+    }
     _titleController.text = fresh.title;
     _bodyController.text = fresh.bodyContent;
     ref.read(editorControllerProvider.notifier).initializeWithPost(fresh);
@@ -742,9 +885,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<bool> _ensureMediaUploaded(String bodyContent) async {
     while (true) {
       final statuses = ref.read(imageManagerProvider);
-      final inBody = statuses.entries
-          .where((entry) => bodyContent.contains(entry.key))
-          .toList();
+      final inBody =
+          statuses.entries
+              .where((entry) => bodyContent.contains(entry.key))
+              .toList();
       final pending = [
         for (final entry in inBody)
           if (!entry.value.isUploaded && entry.value.error == null) entry.key,
@@ -816,8 +960,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       }
     });
 
-    return _showUploadWaitDialog(completer.future)
-        .whenComplete(subscription.close);
+    return _showUploadWaitDialog(
+      completer.future,
+    ).whenComplete(subscription.close);
   }
 
   /// Show a blocking progress dialog until [operation] completes or 60s
@@ -872,70 +1017,71 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<_MediaGateChoice?> _showPendingUploadsDialog(int count) {
     return showDialog<_MediaGateChoice>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.mediaStillUploadingTitle),
-        content: Text(context.l10n.pendingUploadsBody(count)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.l10n.commonCancel),
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.mediaStillUploadingTitle),
+            content: Text(context.l10n.pendingUploadsBody(count)),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed:
+                    () =>
+                        Navigator.pop(context, _MediaGateChoice.publishAnyway),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.publishAnyway),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, _MediaGateChoice.wait),
+                child: Text(context.l10n.waitAction),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, _MediaGateChoice.publishAnyway),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
-            ),
-            child: Text(context.l10n.publishAnyway),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _MediaGateChoice.wait),
-            child: Text(context.l10n.waitAction),
-          ),
-        ],
-      ),
     );
   }
 
   Future<_MediaGateChoice?> _showFailedUploadsDialog(List<String> failed) {
     return showDialog<_MediaGateChoice>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.mediaUploadsFailedTitle),
-        content: Text(
-          context.l10n.failedUploadsBody(
-            failed.map((filename) => '• $filename').join('\n'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(context.l10n.commonCancel),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(context, _MediaGateChoice.publishAnyway),
-            style: TextButton.styleFrom(
-              foregroundColor: context.colorScheme.error,
+      builder:
+          (context) => AlertDialog(
+            title: Text(context.l10n.mediaUploadsFailedTitle),
+            content: Text(
+              context.l10n.failedUploadsBody(
+                failed.map((filename) => '• $filename').join('\n'),
+              ),
             ),
-            child: Text(context.l10n.publishAnyway),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(context.l10n.commonCancel),
+              ),
+              TextButton(
+                onPressed:
+                    () =>
+                        Navigator.pop(context, _MediaGateChoice.publishAnyway),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colorScheme.error,
+                ),
+                child: Text(context.l10n.publishAnyway),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, _MediaGateChoice.retry),
+                child: Text(context.l10n.retryUploads),
+              ),
+            ],
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, _MediaGateChoice.retry),
-            child: Text(context.l10n.retryUploads),
-          ),
-        ],
-      ),
     );
   }
 
   void _showMediaGateSnack(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-      ),
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
   }
 
@@ -944,37 +1090,38 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   Future<bool?> _showImageSourceSheet() {
     return showModalBottomSheet<bool>(
       context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            ListTile(
-              leading: Icon(
-                Icons.photo_library_rounded,
-                color: context.colorScheme.primary,
-              ),
-              title: Text(
-                context.l10n.galleryOption,
-                style: TextStyle(color: context.colorScheme.onSurface),
-              ),
-              onTap: () => Navigator.pop(context, false),
+      builder:
+          (context) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 8),
+                ListTile(
+                  leading: Icon(
+                    Icons.photo_library_rounded,
+                    color: context.colorScheme.primary,
+                  ),
+                  title: Text(
+                    context.l10n.galleryOption,
+                    style: TextStyle(color: context.colorScheme.onSurface),
+                  ),
+                  onTap: () => Navigator.pop(context, false),
+                ),
+                ListTile(
+                  leading: Icon(
+                    Icons.photo_camera_rounded,
+                    color: context.colorScheme.primary,
+                  ),
+                  title: Text(
+                    context.l10n.cameraOption,
+                    style: TextStyle(color: context.colorScheme.onSurface),
+                  ),
+                  onTap: () => Navigator.pop(context, true),
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
-            ListTile(
-              leading: Icon(
-                Icons.photo_camera_rounded,
-                color: context.colorScheme.primary,
-              ),
-              title: Text(
-                context.l10n.cameraOption,
-                style: TextStyle(color: context.colorScheme.onSurface),
-              ),
-              onTap: () => Navigator.pop(context, true),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
+          ),
     );
   }
 
@@ -982,9 +1129,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     if (_isPickingImage) return;
 
     // Gallery or camera (video stays gallery-only); desktop has no camera
-    final fromCamera = ref.read(imageServiceProvider).canUseCamera
-        ? await _showImageSourceSheet()
-        : false;
+    final fromCamera =
+        ref.read(imageServiceProvider).canUseCamera
+            ? await _showImageSourceSheet()
+            : false;
     if (fromCamera == null || !mounted) return;
 
     setState(() => _isPickingImage = true);
@@ -1027,7 +1175,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             // the message stays readable in both themes
             content: Text(
               context.l10n.failedToAddImage(
-                  e is FormatException ? e.message : '$e'),
+                e is FormatException ? e.message : '$e',
+              ),
               style: TextStyle(color: context.colorScheme.onError),
             ),
             behavior: SnackBarBehavior.floating,
@@ -1133,49 +1282,90 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     }
   }
 
-  /// Ask for a YouTube link and insert the player embed at the cursor
   Future<void> _handleAddYouTube() async {
-    var url = '';
-    final video = await showDialog<YouTubeVideo>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          final parsed = parseYouTubeUrl(url);
-          final insert =
-              parsed == null ? null : () => Navigator.pop(context, parsed);
-          return AlertDialog(
-            title: Text(context.l10n.addYouTubeTitle),
-            content: TextField(
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                hintText: context.l10n.youTubeLinkHint,
-                errorText: parsed == null && url.trim().isNotEmpty
-                    ? context.l10n.notAYouTubeLink
-                    : null,
-              ),
-              onChanged: (value) => setDialogState(() => url = value),
-              onSubmitted: (_) => insert?.call(),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(context.l10n.commonCancel),
-              ),
-              TextButton(
-                onPressed: insert,
-                child: Text(context.l10n.insertAction),
-              ),
-            ],
-          );
-        },
-      ),
+    final selection = _bodyController.selection;
+    final existing = youTubeEmbedAt(
+      _bodyController.text,
+      selection.start,
+      selection.end,
     );
-    if (video == null || !mounted) return;
-    _insertTextAtCursor(youTubeEmbed(video), asBlock: true);
+    final selected =
+        selection.isValid
+            ? selection.textInside(_bodyController.text).trim()
+            : '';
+    final result = await showYouTubeDialog(
+      context,
+      existing: existing,
+      initialUrl:
+          existing == null && parseYouTubeUrl(selected) != null ? selected : '',
+    );
+    if (result == null || !mounted) return;
+    _bodyController.selection =
+        existing == null
+            ? selection
+            : TextSelection(
+              baseOffset: existing.start,
+              extentOffset: existing.end,
+            );
+    _insertTextAtCursor(result, asBlock: existing == null);
     HapticFeedback.mediumImpact();
+  }
+
+  Future<void> _handleSiteLink({int? trigger}) async {
+    final sel = _bodyController.selection;
+    final page = await showSitePicker(
+      context,
+      query:
+          trigger == null && sel.isValid
+              ? sel.textInside(_bodyController.text)
+              : '',
+    );
+    if (!mounted || page == null) return;
+    _bodyController.selection =
+        trigger == null
+            ? sel
+            : TextSelection(baseOffset: trigger, extentOffset: trigger + 2);
+    _insertTextAtCursor(page.markdown);
+  }
+
+  Future<void> _handleAlbum() async {
+    final sel = _bodyController.selection;
+    final result = await showAlbumPicker(context);
+    if (!mounted || result == null) return;
+    _bodyController.selection = sel;
+    _insertTextAtCursor(
+      result,
+      asBlock: result.startsWith('!') || result.contains('\n'),
+    );
+  }
+
+  Future<void> _pageSettings() async {
+    if (_now) {
+      final body = await showNowSections(context, _bodyController.text);
+      if (mounted && body != null) _bodyController.text = body;
+      return;
+    }
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder:
+          (_) => _PageDetails(
+            values: {..._originalFields, ..._changes},
+            directory: _directory,
+            title: _titleController.text,
+            path: _path,
+          ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      for (final field in result.entries) {
+        if ((_originalFields[field.key] ?? '') == field.value) {
+          _changes.remove(field.key);
+        } else {
+          _changes[field.key] = field.value;
+        }
+      }
+    });
+    _triggerAutoSave();
   }
 
   /// Force a plain tap to place the caret instead of extending a selection.
@@ -1193,8 +1383,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   void _collapseCaretAfterTap() {
     final selection = _bodyController.selection;
     if (!selection.isValid || selection.isCollapsed) return;
-    _bodyController.selection =
-        TextSelection.collapsed(offset: selection.extentOffset);
+    _bodyController.selection = TextSelection.collapsed(
+      offset: selection.extentOffset,
+    );
   }
 
   /// Insert [text] at the cursor, replacing any selection. [asBlock] pads it
@@ -1267,10 +1458,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                       builder: (context, _) {
                         return IndexedStack(
                           index: _tabController.index,
-                          children: [
-                            _buildWriteTab(),
-                            _buildPreviewTab(),
-                          ],
+                          children: [_buildWriteTab(), _buildPreviewTab()],
                         );
                       },
                     ),
@@ -1297,12 +1485,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           ),
           Expanded(
             child: Text(
-              isNewPost
-                  ? context.l10n.newPostAction
-                  : context.l10n.editPostTitle,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+              _pageTitle ??
+                  (isNewPost
+                      ? context.l10n.newPostAction
+                      : context.l10n.editPostTitle),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
           // Save status indicator - watches providers locally so the
@@ -1316,39 +1507,55 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               return _buildSaveStatusIndicator(saveStatus, hasUnsavedChanges);
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.tune_rounded),
-            color: context.colorScheme.onSurfaceVariant,
-            tooltip: context.l10n.postSettingsLabel,
-            onPressed: _showPostSettings,
-          ),
+          if (!_index)
+            IconButton(
+              icon: Icon(_now ? Icons.view_list_outlined : Icons.tune_rounded),
+              color: context.colorScheme.onSurfaceVariant,
+              tooltip:
+                  _now
+                      ? 'Edit sections'
+                      : _collection
+                      ? 'Page details'
+                      : context.l10n.postSettingsLabel,
+              onPressed:
+                  _now || _collection ? _pageSettings : _showPostSettings,
+            ),
           const SizedBox(width: 4),
           ElevatedButton(
             onPressed: _isPublishing ? null : _handleSave,
             style: ElevatedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             ),
-            child: _isPublishing
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: context.colorScheme.onPrimary,
+            child:
+                _isPublishing
+                    ? SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: context.colorScheme.onPrimary,
+                      ),
+                    )
+                    : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (MediaQuery.sizeOf(context).width >= 420) ...[
+                          const Icon(Icons.publish_rounded, size: 18),
+                          const SizedBox(width: 6),
+                        ],
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 116),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(context.l10n.publishAction),
+                          ),
+                        ),
+                      ],
                     ),
-                  )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.publish_rounded, size: 18),
-                      const SizedBox(width: 6),
-                      Text(context.l10n.publishAction),
-                    ],
-                  ),
           ),
           // Alternative publish targets for NEW posts (kept adjacent to,
           // not inside, the Publish button)
-          if (isNewPost)
+          if (isNewPost && !_collection)
             PopupMenuButton<String>(
               enabled: !_isPublishing,
               tooltip: context.l10n.morePublishOptionsTooltip,
@@ -1359,25 +1566,29 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               onSelected: (value) {
                 if (value == 'draft') _handleSave(asDraft: true);
               },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: 'draft',
-                  child: Row(
-                    children: [
-                      const Icon(Icons.cloud_upload_rounded, size: 20),
-                      const SizedBox(width: 12),
-                      Text(context.l10n.saveAsDraftOnGitHub),
-                    ],
-                  ),
-                ),
-              ],
+              itemBuilder:
+                  (context) => [
+                    PopupMenuItem(
+                      value: 'draft',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_upload_rounded, size: 20),
+                          const SizedBox(width: 12),
+                          Text(context.l10n.saveAsDraftOnGitHub),
+                        ],
+                      ),
+                    ),
+                  ],
             ),
         ],
       ),
     );
   }
 
-  Widget _buildSaveStatusIndicator(DraftSaveStatus status, bool hasUnsavedChanges) {
+  Widget _buildSaveStatusIndicator(
+    DraftSaveStatus status,
+    bool hasUnsavedChanges,
+  ) {
     IconData icon;
     String text;
     Color color;
@@ -1412,6 +1623,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         break;
     }
 
+    if (MediaQuery.sizeOf(context).width < 520) {
+      return Tooltip(
+        message: context.l10n.draftStatusSemantics(text),
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Icon(icon, size: 18, color: color),
+        ),
+      );
+    }
     return Semantics(
       label: context.l10n.draftStatusSemantics(text),
       liveRegion: true,
@@ -1457,9 +1677,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       decoration: BoxDecoration(
         color: context.colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: context.colorScheme.outline.withAlpha(80),
-        ),
+        border: Border.all(color: context.colorScheme.outline.withAlpha(80)),
       ),
       child: TabBar(
         controller: _tabController,
@@ -1472,10 +1690,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         dividerColor: Colors.transparent,
         labelColor: context.colorScheme.onPrimary,
         unselectedLabelColor: context.colorScheme.onSurfaceVariant,
-        labelStyle: const TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-        ),
+        labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         unselectedLabelStyle: const TextStyle(
           fontSize: 14,
           fontWeight: FontWeight.w500,
@@ -1507,93 +1722,125 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   }
 
   Widget _buildWriteTab() {
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final compact =
+        keyboardOpen &&
+        MediaQuery.sizeOf(context).height -
+                MediaQuery.viewInsetsOf(context).bottom <
+            600;
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Title field
-          Text(
-            context.l10n.titleLabel,
-            style: Theme.of(context).textTheme.labelLarge,
-          ),
-          const SizedBox(height: 8),
-          Container(
-            decoration: AppTheme.cardGlow(context),
-            child: TextField(
-              controller: _titleController,
-              enabled: isNewPost,
-              textCapitalization: TextCapitalization.words,
-              textInputAction: TextInputAction.next,
-              onSubmitted: (_) => _bodyFocusNode.requestFocus(),
-              // Desktop has no spell check service; debug builds log an error
-              spellCheckConfiguration:
-                  isDesktop ? null : const SpellCheckConfiguration(),
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: isNewPost
-                    ? context.colorScheme.onSurface
-                    : context.colorScheme.onSurfaceVariant,
+          if (_now && !compact)
+            TextButton.icon(
+              onPressed: _pageSettings,
+              icon: const Icon(Icons.view_list_outlined),
+              label: const Text('Edit sections · Update month on publish'),
+            ),
+          if (!_now && !_index) ...[
+            // Title field
+            if (!compact)
+              Text(
+                context.l10n.titleLabel,
+                style: Theme.of(context).textTheme.labelLarge,
               ),
-              decoration: InputDecoration(
-                hintText: context.l10n.enterPostTitleHint,
-                filled: true,
-                fillColor: isNewPost
-                    ? context.colorScheme.surfaceContainer
-                    : context.colorScheme.surfaceContainer.withAlpha(150),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
+            const SizedBox(height: 8),
+            Container(
+              decoration: AppTheme.cardGlow(context),
+              child: TextField(
+                controller: _titleController,
+                enabled: _canRename,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.next,
+                onSubmitted: (_) => _bodyFocusNode.requestFocus(),
+                // Desktop has no spell check service; debug builds log an error
+                spellCheckConfiguration:
+                    isDesktop ? null : const SpellCheckConfiguration(),
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color:
+                      _canRename
+                          ? context.colorScheme.onSurface
+                          : context.colorScheme.onSurfaceVariant,
                 ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(
-                    color: context.colorScheme.outline.withAlpha(80),
+                decoration: InputDecoration(
+                  hintText:
+                      _collection
+                          ? '$_pageTitle title'
+                          : context.l10n.enterPostTitleHint,
+                  filled: true,
+                  fillColor:
+                      _canRename
+                          ? context.colorScheme.surfaceContainer
+                          : context.colorScheme.surfaceContainer.withAlpha(150),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
                   ),
-                ),
-                disabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(
-                    color: context.colorScheme.outline.withAlpha(40),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(
+                      color: context.colorScheme.outline.withAlpha(80),
+                    ),
                   ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(
-                    color: context.colorScheme.primary,
-                    width: 2,
+                  disabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(
+                      color: context.colorScheme.outline.withAlpha(40),
+                    ),
                   ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(
+                      color: context.colorScheme.primary,
+                      width: 2,
+                    ),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 16,
+                  ),
+                  suffixIcon:
+                      !_canRename
+                          ? Tooltip(
+                            message: context.l10n.titleLockedTooltip,
+                            child: Icon(
+                              Icons.lock_rounded,
+                              size: 18,
+                              color: context.colorScheme.onSurfaceVariant
+                                  .withAlpha(150),
+                            ),
+                          )
+                          : null,
                 ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 16,
-                ),
-                suffixIcon: !isNewPost
-                    ? Tooltip(
-                        message: context.l10n.titleLockedTooltip,
-                        child: Icon(
-                          Icons.lock_rounded,
-                          size: 18,
-                          color: context.colorScheme.onSurfaceVariant.withAlpha(150),
-                        ),
-                      )
-                    : null,
               ),
             ),
-          ),
-          if (!isNewPost) ...[
-            const SizedBox(height: 6),
-            Text(
-              context.l10n.titleLockedNote,
-              style: TextStyle(
-                fontSize: 12,
-                color: context.colorScheme.onSurfaceVariant.withAlpha(150),
+            if (!_canRename && !compact) ...[
+              const SizedBox(height: 6),
+              Text(
+                context.l10n.titleLockedNote,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.colorScheme.onSurfaceVariant.withAlpha(150),
+                ),
               ),
-            ),
-          ],
+            ],
 
-          const SizedBox(height: 16),
+            if (_collection && !compact)
+              TextButton.icon(
+                onPressed: _pageSettings,
+                icon: const Icon(Icons.tune, size: 18),
+                label: Text(
+                  _directory == '_wiki'
+                      ? 'Tags and permalink'
+                      : 'Project card and links',
+                ),
+              ),
+            const SizedBox(height: 8),
+          ],
 
           // Toolbar row
           _buildToolbar(),
@@ -1638,10 +1885,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     color: context.colorScheme.onSurface,
                   ),
                   decoration: InputDecoration(
-                    hintText: context.l10n.bodyHint,
+                    hintText:
+                        _personal
+                            ? 'Write in Markdown. Type [[ to link to a page.'
+                            : context.l10n.bodyHint,
                     hintStyle: TextStyle(
-                      color:
-                          context.colorScheme.onSurfaceVariant.withAlpha(150),
+                      color: context.colorScheme.onSurfaceVariant.withAlpha(
+                        150,
+                      ),
                       fontFamily: 'monospace',
                     ),
                     filled: true,
@@ -1680,9 +1931,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       decoration: BoxDecoration(
         color: context.colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: context.colorScheme.outline.withAlpha(60),
-        ),
+        border: Border.all(color: context.colorScheme.outline.withAlpha(60)),
       ),
       child: Row(
         children: [
@@ -1710,14 +1959,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                               icon: Icons.undo_rounded,
                               tooltip: context.l10n.undoTooltip,
                               onPressed:
-                                  undoValue.canUndo ? _undoController.undo : null,
+                                  undoValue.canUndo
+                                      ? _undoController.undo
+                                      : null,
                             ),
                             const SizedBox(width: 6),
                             _ToolbarButton(
                               icon: Icons.redo_rounded,
                               tooltip: context.l10n.redoTooltip,
                               onPressed:
-                                  undoValue.canRedo ? _undoController.redo : null,
+                                  undoValue.canRedo
+                                      ? _undoController.redo
+                                      : null,
                             ),
                           ],
                         );
@@ -1731,6 +1984,40 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                         tooltip: context.l10n.hideKeyboardTooltip,
                         onPressed: () => FocusScope.of(context).unfocus(),
                       ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (_personal) ...[
+                      _ToolbarButton(
+                        icon: Icons.add_link,
+                        tooltip: 'Link to a page on gapp.in  [[',
+                        onPressed: _handleSiteLink,
+                      ),
+                      _ToolbarButton(
+                        icon: Icons.photo_library_outlined,
+                        tooltip: 'Insert from Glickr',
+                        onPressed: _handleAlbum,
+                      ),
+                      if (!_collection && !_now && !_index)
+                        _ToolbarButton(
+                          icon: Icons.wallpaper,
+                          tooltip: 'Featured image',
+                          onPressed: _pageSettings,
+                        ),
+                      if (_publishedPath != null)
+                        _ToolbarButton(
+                          icon: Icons.hub_outlined,
+                          tooltip: 'Pages linking here',
+                          onPressed: () async {
+                            final entry = await showSitePicker(
+                              context,
+                              insert: false,
+                              backlinksTo: _publishedPath,
+                            );
+                            if (entry != null && mounted) {
+                              _launchExternal(entry.publicUrl);
+                            }
+                          },
+                        ),
                       const SizedBox(width: 6),
                     ],
                     // Add Image button
@@ -1794,8 +2081,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                 Text(
                   context.l10n.nothingToPreviewYet,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: context.colorScheme.onSurfaceVariant,
-                      ),
+                    color: context.colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -1812,6 +2099,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_personal && (_cover?.isNotEmpty ?? false))
+                _buildImage(Uri.parse(_cover!), null, 'Cover'),
               // Title preview
               if (editorState.title.isNotEmpty) ...[
                 Text(
@@ -1835,10 +2124,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                     color: context.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                Divider(
-                  height: 32,
-                  color: context.colorScheme.outline,
-                ),
+                Divider(height: 32, color: context.colorScheme.outline),
               ],
 
               // Markdown content with smart image resolver
@@ -1855,10 +2141,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
                 child: MarkdownBody(
                   // Raw <video> and YouTube <iframe> blocks become placeholder
                   // "images" routed to _buildVideoPlaceholder via the builder
-                  data: preprocessPreviewMarkdown(editorState.bodyContent),
+                  data: preprocessPreviewMarkdown(
+                    _now ? _publishBody : editorState.bodyContent,
+                  ),
                   selectable: true,
                   styleSheet: _buildMarkdownStyleSheet(),
-                  sizedImageBuilder: (config) => _buildImage(config.uri, config.title, config.alt),
+                  sizedImageBuilder:
+                      (config) =>
+                          _buildImage(config.uri, config.title, config.alt),
                 ),
               ),
             ],
@@ -1875,10 +2165,22 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
     final path = uri.toString();
     final filename = path.split('/').last;
 
+    if (_personal &&
+        (uri.scheme == 'https' ||
+            uri.scheme == 'http' ||
+            path.startsWith('/assets/albums/'))) {
+      final source = uri.hasScheme ? path : 'https://www.gapp.in$path';
+      return Image.network(
+        source,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => _buildImageError(alt ?? ''),
+      );
+    }
     if (uri.scheme == videoPreviewScheme) {
       return _buildVideoPlaceholder(
         filename,
-        isYouTube: alt == youTubePreviewAlt,
+        isYouTube: alt == youTubePreviewAlt || alt == youTubePortraitPreviewAlt,
+        portrait: alt == youTubePortraitPreviewAlt,
       );
     }
 
@@ -1902,15 +2204,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: isLocal
-                    ? Image.file(
-                        File(resolvedPath),
-                        fit: BoxFit.cover,
-                        width: double.infinity,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _buildImageError(alt ?? context.l10n.imageFallbackAlt),
-                      )
-                    : _buildNetworkImage(resolvedPath, alt, authHeaders),
+                child:
+                    isLocal
+                        ? Image.file(
+                          File(resolvedPath),
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          errorBuilder:
+                              (context, error, stackTrace) => _buildImageError(
+                                alt ?? context.l10n.imageFallbackAlt,
+                              ),
+                        )
+                        : _buildNetworkImage(resolvedPath, alt, authHeaders),
               ),
               // Upload status overlay
               if (uploadStatus != null && uploadStatus.isUploading)
@@ -1933,9 +2238,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   /// Rounded card standing in for a raw-HTML <video> embed: play badge,
   /// filename, and the same upload overlays as images. For a YouTube embed
   /// [filename] is the video id: it shows the thumbnail and opens on tap.
-  Widget _buildVideoPlaceholder(String filename, {bool isYouTube = false}) {
-    final label =
-        filename.isEmpty ? context.l10n.videoFallbackLabel : filename;
+  Widget _buildVideoPlaceholder(
+    String filename, {
+    bool isYouTube = false,
+    bool portrait = false,
+  }) {
+    final label = filename.isEmpty ? context.l10n.videoFallbackLabel : filename;
 
     return Consumer(
       builder: (context, ref, _) {
@@ -1949,24 +2257,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           child: Stack(
             children: [
               Container(
-                height: 180,
-                width: double.infinity,
+                height: portrait ? 320 : 180,
+                width: portrait ? 180 : double.infinity,
                 decoration: BoxDecoration(
                   color: context.colorScheme.surface,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
                     color: context.colorScheme.outline.withAlpha(100),
                   ),
-                  image: isYouTube
-                      ? DecorationImage(
-                          image: NetworkImage(
-                            'https://i.ytimg.com/vi/$filename/hqdefault.jpg',
-                          ),
-                          fit: BoxFit.cover,
-                          // Offline: the bare card still reads as a video
-                          onError: (_, __) {},
-                        )
-                      : null,
+                  image:
+                      isYouTube
+                          ? DecorationImage(
+                            image: NetworkImage(
+                              'https://i.ytimg.com/vi/$filename/hqdefault.jpg',
+                            ),
+                            fit: BoxFit.cover,
+                            // Offline: the bare card still reads as a video
+                            onError: (_, __) {},
+                          )
+                          : null,
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -2000,9 +2309,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
               if (isYouTube)
                 Positioned.fill(
                   child: GestureDetector(
-                    onTap: () => _launchExternal(
-                      'https://www.youtube.com/watch?v=$filename',
-                    ),
+                    onTap:
+                        () => _launchExternal(
+                          'https://www.youtube.com/watch?v=$filename',
+                        ),
                   ),
                 ),
               if (uploadStatus != null && uploadStatus.isUploading)
@@ -2043,10 +2353,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
             const SizedBox(height: 8),
             Text(
               context.l10n.uploadingEllipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-              ),
+              style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
           ],
         ),
@@ -2060,9 +2367,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: context.colorScheme.error,
-        borderRadius: BorderRadius.vertical(
-          bottom: Radius.circular(12),
-        ),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(12)),
       ),
       child: Row(
         children: [
@@ -2075,10 +2380,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
           Expanded(
             child: Text(
               context.l10n.uploadFailed,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-              ),
+              style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
           ),
           // Real button (48dp tap target + TalkBack label), not a bare
@@ -2133,8 +2435,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         if (loadingProgress == null) return child;
         return _buildImageLoading();
       },
-      errorBuilder: (context, error, stackTrace) =>
-          _buildImageError(alt ?? context.l10n.imageFallbackAlt),
+      errorBuilder:
+          (context, error, stackTrace) =>
+              _buildImageError(alt ?? context.l10n.imageFallbackAlt),
     );
   }
 
@@ -2146,9 +2449,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
         borderRadius: BorderRadius.circular(12),
       ),
       child: Center(
-        child: CircularProgressIndicator(
-          color: context.colorScheme.primary,
-        ),
+        child: CircularProgressIndicator(color: context.colorScheme.primary),
       ),
     );
   }
@@ -2159,9 +2460,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       decoration: BoxDecoration(
         color: context.colorScheme.outline.withAlpha(50),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: context.colorScheme.error.withAlpha(50),
-        ),
+        border: Border.all(color: context.colorScheme.error.withAlpha(50)),
       ),
       child: Center(
         child: Column(
@@ -2261,14 +2560,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
       codeblockDecoration: BoxDecoration(
         color: context.colorScheme.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: context.colorScheme.outline.withAlpha(100),
-        ),
+        border: Border.all(color: context.colorScheme.outline.withAlpha(100)),
       ),
       codeblockPadding: const EdgeInsets.all(16),
-      listBullet: TextStyle(
-        color: context.colorScheme.primary,
-      ),
+      listBullet: TextStyle(color: context.colorScheme.primary),
       horizontalRuleDecoration: BoxDecoration(
         border: Border(
           top: BorderSide(
@@ -2295,40 +2590,47 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   void _showMarkdownHelp() {
     showModalBottomSheet(
       context: context,
-      builder: (context) => Container(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      builder:
+          (context) => Container(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  Icons.help_outline_rounded,
-                  color: context.colorScheme.primary,
+                Row(
+                  children: [
+                    Icon(
+                      Icons.help_outline_rounded,
+                      color: context.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      context.l10n.markdownQuickReference,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  context.l10n.markdownQuickReference,
-                  style: Theme.of(context).textTheme.titleMedium,
+                const SizedBox(height: 20),
+                _buildMarkdownHelpRow(
+                  '# Heading 1',
+                  context.l10n.mdLargeHeading,
                 ),
+                _buildMarkdownHelpRow(
+                  '## Heading 2',
+                  context.l10n.mdMediumHeading,
+                ),
+                _buildMarkdownHelpRow('**bold**', context.l10n.mdBoldText),
+                _buildMarkdownHelpRow('*italic*', context.l10n.mdItalicText),
+                _buildMarkdownHelpRow('[link](url)', context.l10n.mdHyperlink),
+                _buildMarkdownHelpRow('![alt](url)', context.l10n.mdImage),
+                _buildMarkdownHelpRow('- item', context.l10n.mdBulletList),
+                _buildMarkdownHelpRow('1. item', context.l10n.mdNumberedList),
+                _buildMarkdownHelpRow('> quote', context.l10n.mdBlockQuote),
+                _buildMarkdownHelpRow('`code`', context.l10n.mdInlineCode),
+                const SizedBox(height: 16),
               ],
             ),
-            const SizedBox(height: 20),
-            _buildMarkdownHelpRow('# Heading 1', context.l10n.mdLargeHeading),
-            _buildMarkdownHelpRow('## Heading 2', context.l10n.mdMediumHeading),
-            _buildMarkdownHelpRow('**bold**', context.l10n.mdBoldText),
-            _buildMarkdownHelpRow('*italic*', context.l10n.mdItalicText),
-            _buildMarkdownHelpRow('[link](url)', context.l10n.mdHyperlink),
-            _buildMarkdownHelpRow('![alt](url)', context.l10n.mdImage),
-            _buildMarkdownHelpRow('- item', context.l10n.mdBulletList),
-            _buildMarkdownHelpRow('1. item', context.l10n.mdNumberedList),
-            _buildMarkdownHelpRow('> quote', context.l10n.mdBlockQuote),
-            _buildMarkdownHelpRow('`code`', context.l10n.mdInlineCode),
-            const SizedBox(height: 16),
-          ],
-        ),
-      ),
+          ),
     );
   }
 
@@ -2369,7 +2671,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen>
   /// Format a post's date string (YYYY-MM-DD, possibly with a time suffix)
   String _formatPostDate(String date) {
     DateTime? parsed = DateTime.tryParse(date);
-    parsed ??= date.length >= 10 ? DateTime.tryParse(date.substring(0, 10)) : null;
+    parsed ??=
+        date.length >= 10 ? DateTime.tryParse(date.substring(0, 10)) : null;
     return parsed != null ? _formatDate(context, parsed) : date;
   }
 
@@ -2407,8 +2710,7 @@ class _PostSettingsSheetState extends ConsumerState<_PostSettingsSheet> {
 
   Future<void> _pickDateTime() async {
     final state = ref.read(editorControllerProvider);
-    final initial =
-        state.publishDate ?? state.originalDate ?? DateTime.now();
+    final initial = state.publishDate ?? state.originalDate ?? DateTime.now();
 
     final date = await showDatePicker(
       context: context,
@@ -2424,7 +2726,9 @@ class _PostSettingsSheetState extends ConsumerState<_PostSettingsSheet> {
     );
     if (time == null || !mounted) return;
 
-    ref.read(editorControllerProvider.notifier).updatePublishDate(
+    ref
+        .read(editorControllerProvider.notifier)
+        .updatePublishDate(
           DateTime(date.year, date.month, date.day, time.hour, time.minute),
         );
   }
@@ -2440,9 +2744,8 @@ class _PostSettingsSheetState extends ConsumerState<_PostSettingsSheet> {
   Widget build(BuildContext context) {
     final editorState = ref.watch(editorControllerProvider);
     final controller = ref.read(editorControllerProvider.notifier);
-    final effectiveDate = editorState.publishDate ??
-        editorState.originalDate ??
-        DateTime.now();
+    final effectiveDate =
+        editorState.publishDate ?? editorState.originalDate ?? DateTime.now();
 
     return Padding(
       // Keep the sheet above the keyboard while typing chips/layout
@@ -2457,10 +2760,7 @@ class _PostSettingsSheetState extends ConsumerState<_PostSettingsSheet> {
           children: [
             Row(
               children: [
-                Icon(
-                  Icons.tune_rounded,
-                  color: context.colorScheme.primary,
-                ),
+                Icon(Icons.tune_rounded, color: context.colorScheme.primary),
                 const SizedBox(width: 12),
                 Text(
                   context.l10n.postSettingsLabel,
@@ -2513,7 +2813,9 @@ class _PostSettingsSheetState extends ConsumerState<_PostSettingsSheet> {
                       Icon(
                         Icons.edit_rounded,
                         size: 16,
-                        color: context.colorScheme.onSurfaceVariant.withAlpha(150),
+                        color: context.colorScheme.onSurfaceVariant.withAlpha(
+                          150,
+                        ),
                       ),
                     ],
                   ),
@@ -2695,9 +2997,7 @@ class _ChipEditorState extends State<_ChipEditor> {
   }
 
   void _remove(String value) {
-    widget.onChanged(
-      widget.values.where((v) => v != value).toList(),
-    );
+    widget.onChanged(widget.values.where((v) => v != value).toList());
   }
 
   @override
@@ -2705,10 +3005,7 @@ class _ChipEditorState extends State<_ChipEditor> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          widget.label,
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
+        Text(widget.label, style: Theme.of(context).textTheme.labelLarge),
         const SizedBox(height: 8),
         if (widget.values.isNotEmpty) ...[
           Wrap(
@@ -2744,10 +3041,7 @@ class _ChipEditorState extends State<_ChipEditor> {
           focusNode: _focusNode,
           onSubmitted: _add,
           textInputAction: TextInputAction.done,
-          style: TextStyle(
-            fontSize: 14,
-            color: context.colorScheme.onSurface,
-          ),
+          style: TextStyle(fontSize: 14, color: context.colorScheme.onSurface),
           decoration: InputDecoration(
             hintText: widget.hint,
             hintStyle: TextStyle(
@@ -2831,22 +3125,24 @@ class _ToolbarButton extends StatelessWidget {
             color: context.colorScheme.outline.withAlpha(60),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: isLoading
-              ? SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: context.colorScheme.primary,
+          child:
+              isLoading
+                  ? SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: context.colorScheme.primary,
+                    ),
+                  )
+                  : Icon(
+                    icon,
+                    size: 16,
+                    color:
+                        isDisabled
+                            ? context.colorScheme.onSurfaceVariant.withAlpha(90)
+                            : context.colorScheme.primary,
                   ),
-                )
-              : Icon(
-                  icon,
-                  size: 16,
-                  color: isDisabled
-                      ? context.colorScheme.onSurfaceVariant.withAlpha(90)
-                      : context.colorScheme.primary,
-                ),
         ),
       ),
     );

@@ -108,8 +108,16 @@ void main() {
       expect(
         preprocessPreviewMarkdown('intro\n\n$regular\n\nmiddle\n\n$short'),
         'intro\n\n![youtube](jekyllpress-video:/dQw4w9WgXcQ)\n\n'
-        'middle\n\n![youtube](jekyllpress-video:/aBcDeFgHiJk)',
+        'middle\n\n![youtube-portrait](jekyllpress-video:/aBcDeFgHiJk)',
       );
+    });
+
+    test('legacy portrait videos retain shape in the preview', () {
+      const markdown = '<div style="text-align: center;">'
+          '<iframe src="https://www.youtube.com/embed/aBcDeFgHiJk" '
+          'style="aspect-ratio: 9 / 16"></iframe></div>';
+      expect(preprocessPreviewMarkdown(markdown),
+          '![youtube-portrait](jekyllpress-video:/aBcDeFgHiJk)');
     });
 
     test("replaces YouTube's own embed code with a placeholder", () {

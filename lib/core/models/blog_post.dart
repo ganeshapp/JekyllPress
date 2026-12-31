@@ -15,7 +15,7 @@ class BlogPost extends HiveObject {
   /// Full repo-relative path on GitHub, e.g. _posts/2024/foo.md or
   /// docs/_posts/foo.md. Null for local drafts and for records synced by
   /// v1.x - callers building API paths must fall back to
-  /// 'postsPath/fileName'. Draft IDs keep using [fileName] (stable).
+  /// 'postsPath/fileName'. New edit drafts use the full path when available.
   @HiveField(8)
   String? filePath;
 

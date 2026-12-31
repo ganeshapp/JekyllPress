@@ -1,3 +1,4 @@
+import '../utils/site_profile.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive/hive.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -155,6 +156,7 @@ class PublishNotifier extends _$PublishNotifier {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
   }) async {
     final config = _config;
     if (config == null) {
@@ -176,6 +178,7 @@ class PublishNotifier extends _$PublishNotifier {
         layout: layout,
         categories: categories,
         tags: tags,
+        siteFields: siteFields,
       );
 
       switch (result) {
@@ -187,14 +190,15 @@ class PublishNotifier extends _$PublishNotifier {
             publicUrl:
                 asDraft
                     ? null
-                    : buildPostUrl(
-                      siteUrl: config.siteUrl,
-                      baseurl: config.baseurl,
-                      permalinkPattern: config.permalinkPattern,
-                      fileName: f,
-                      date: publishDate ?? DateTime.now(),
-                      categories: categories ?? config.defaultCategories,
-                    ),
+                    : gappUrl(config, result.filePath, siteFields) ??
+                        buildPostUrl(
+                          siteUrl: config.siteUrl,
+                          baseurl: config.baseurl,
+                          permalinkPattern: config.permalinkPattern,
+                          fileName: f,
+                          date: publishDate ?? DateTime.now(),
+                          categories: categories ?? config.defaultCategories,
+                        ),
           );
           if (result.commitSha != null &&
               (state as PublishSucceeded).publicUrl != null) {
@@ -230,6 +234,7 @@ class PublishNotifier extends _$PublishNotifier {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
     bool force = false,
   }) async {
     final config = _config;
@@ -250,6 +255,7 @@ class PublishNotifier extends _$PublishNotifier {
         layout: layout,
         categories: categories,
         tags: tags,
+        siteFields: siteFields,
         force: force,
       );
 
@@ -267,14 +273,20 @@ class PublishNotifier extends _$PublishNotifier {
             publicUrl:
                 isRemoteDraft(originalPost, config)
                     ? null
-                    : buildPostUrl(
-                      siteUrl: config.siteUrl,
-                      baseurl: config.baseurl,
-                      permalinkPattern: config.permalinkPattern,
-                      fileName: f,
-                      date: urlFields.date,
-                      categories: urlFields.categories,
-                    ),
+                    : gappUrl(
+                          config,
+                          result.filePath,
+                          siteFields,
+                          originalPost.rawFrontmatter,
+                        ) ??
+                        buildPostUrl(
+                          siteUrl: config.siteUrl,
+                          baseurl: config.baseurl,
+                          permalinkPattern: config.permalinkPattern,
+                          fileName: f,
+                          date: urlFields.date,
+                          categories: urlFields.categories,
+                        ),
           );
           if (result.commitSha != null &&
               (state as PublishSucceeded).publicUrl != null) {

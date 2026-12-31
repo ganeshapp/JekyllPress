@@ -71,8 +71,12 @@ class AppConfig extends HiveObject {
   String get draftsPath =>
       (draftsPathRaw?.isNotEmpty ?? false) ? draftsPathRaw! : '_drafts';
 
-  /// Public site URL, e.g. https://example.com ('' = not set)
-  String get siteUrl => siteUrlRaw ?? '';
+  /// Limit the personal dashboard to this exact GitHub repository.
+  bool get isGappSite =>
+      repoOwner.toLowerCase() == 'ganeshapp' &&
+      repoName.toLowerCase() == 'ganeshapp.github.io';
+
+  String get siteUrl => isGappSite ? 'https://www.gapp.in' : siteUrlRaw ?? '';
 
   /// GitHub Pages project-site prefix, e.g. /repo ('' = root site)
   String get baseurl => baseurlRaw ?? '';
@@ -91,14 +95,17 @@ class AppConfig extends HiveObject {
   /// The content dir the app currently syncs from / publishes to
   /// ('' is treated as unset)
   String get activeContentDir =>
-      (activeContentDirRaw?.isNotEmpty ?? false)
+      isGappSite
+          ? '_posts'
+          : (activeContentDirRaw?.isNotEmpty ?? false)
           ? activeContentDirRaw!
           : postsPath;
 
   /// Jekyll permalink pattern discovered in the site's _config.yml
   /// (e.g. '/blog/:title/' or 'pretty'); '' = unknown, so post URLs use
   /// Jekyll's default 'date' style
-  String get permalinkPattern => permalinkPatternRaw ?? '';
+  String get permalinkPattern =>
+      isGappSite ? '/blog/:title/' : permalinkPatternRaw ?? '';
 
   AppConfig({
     required this.repoOwner,
@@ -115,15 +122,15 @@ class AppConfig extends HiveObject {
     List<String>? contentDirs,
     String? activeContentDir,
     String? permalinkPattern,
-  })  : postsPathRaw = postsPath,
-        draftsPathRaw = draftsPath,
-        siteUrlRaw = siteUrl,
-        baseurlRaw = baseurl,
-        defaultCategoriesRaw = defaultCategories,
-        defaultTagsRaw = defaultTags,
-        contentDirsRaw = contentDirs,
-        activeContentDirRaw = activeContentDir,
-        permalinkPatternRaw = permalinkPattern;
+  }) : postsPathRaw = postsPath,
+       draftsPathRaw = draftsPath,
+       siteUrlRaw = siteUrl,
+       baseurlRaw = baseurl,
+       defaultCategoriesRaw = defaultCategories,
+       defaultTagsRaw = defaultTags,
+       contentDirsRaw = contentDirs,
+       activeContentDirRaw = activeContentDir,
+       permalinkPatternRaw = permalinkPattern;
 
   AppConfig copyWith({
     String? repoOwner,

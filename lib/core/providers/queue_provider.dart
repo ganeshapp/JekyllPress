@@ -1,3 +1,4 @@
+import '../utils/site_profile.dart';
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -176,7 +177,7 @@ class PublishQueueNotifier extends _$PublishQueueNotifier {
     try {
       final mediaError = await ref
           .read(imageManagerProvider.notifier)
-          .ensureUploaded(item.bodyContent);
+          .ensureUploaded(withPageMedia(item.bodyContent, item.siteFields));
       if (mediaError != null) {
         return PublishFailure(mediaError, kind: PublishErrorKind.offline);
       }
@@ -191,6 +192,7 @@ class PublishQueueNotifier extends _$PublishQueueNotifier {
           layout: item.layout,
           categories: item.categories,
           tags: item.tags,
+          siteFields: item.siteFields,
         );
       } else {
         result = await publishService.createPost(
@@ -203,12 +205,15 @@ class PublishQueueNotifier extends _$PublishQueueNotifier {
           layout: item.layout,
           categories: item.categories,
           tags: item.tags,
+          siteFields: item.siteFields,
         );
       }
       if (result is PublishSuccess &&
           result.commitSha != null &&
           !item.asDraft) {
-        ref.read(deploymentProvider.notifier).track(result.commitSha!, sourcePath: result.filePath);
+        ref
+            .read(deploymentProvider.notifier)
+            .track(result.commitSha!, sourcePath: result.filePath);
       }
       return switch (result) {
         PublishSuccess() => null,

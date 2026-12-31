@@ -25,7 +25,7 @@ final publishServiceProvider = AutoDisposeProvider<PublishService>.internal(
 @Deprecated('Will be removed in 3.0. Use Ref instead')
 // ignore: unused_element
 typedef PublishServiceRef = AutoDisposeProviderRef<PublishService>;
-String _$publishNotifierHash() => r'5dba45cd25ac79a7f85a0d6149c8e160cd6d2638';
+String _$publishNotifierHash() => r'103c87d83783f6b362af7bb9d2aa9251638fc81e';
 
 /// Notifier for managing publish operations
 ///

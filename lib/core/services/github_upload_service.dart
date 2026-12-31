@@ -1,3 +1,4 @@
+import '../utils/site_profile.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:dio/dio.dart';
@@ -99,6 +100,9 @@ class GitHubUploadService {
           .replaceAll(RegExp(r'/+$'), '');
 
       final filePath = '$assetsPath/$filename';
+      if (config.isGappSite && isRoundup(filePath)) {
+        return const UploadFailure(roundupReadOnly);
+      }
 
       // Check if file already exists (to get SHA for update)
       String? existingSha;
@@ -190,6 +194,9 @@ class GitHubUploadService {
     String? commitMessage,
     bool force = false,
   }) async {
+    if (config.isGappSite && isRoundup(path)) {
+      return const UploadFailure(roundupReadOnly);
+    }
     final base64Content = base64Encode(utf8.encode(content));
     final filename = path.split('/').last;
 
@@ -271,6 +278,9 @@ class GitHubUploadService {
     required String sha,
     String? commitMessage,
   }) async {
+    if (config.isGappSite && isRoundup(path)) {
+      return const DeleteFailure(roundupReadOnly);
+    }
     Future<DeleteResult> doDelete(String currentSha) async {
       final response = await _dio.delete(
         '/repos/${config.repoOwner}/${config.repoName}/contents/$path',

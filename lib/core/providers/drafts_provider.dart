@@ -107,7 +107,7 @@ class DraftsNotifier extends _$DraftsNotifier {
   /// Create a draft from an existing BlogPost (for editing)
   LocalDraft createDraftFromPost(BlogPost post) {
     final id =
-        'draft_edit_${post.fileName ?? DateTime.now().millisecondsSinceEpoch}';
+        'draft_edit_${post.filePath ?? post.fileName ?? DateTime.now().millisecondsSinceEpoch}';
     return LocalDraft.fromExistingPost(
       id: id,
       title: post.title,
@@ -123,8 +123,14 @@ class DraftsNotifier extends _$DraftsNotifier {
   /// Check if there's an existing draft for a post
   LocalDraft? getDraftForPost(BlogPost post) {
     if (post.fileName == null) return null;
-    final draftId = 'draft_edit_${post.fileName}';
-    return getDraft(draftId);
+    final exact = getDraft('draft_edit_${post.filePath ?? post.fileName}');
+    if (exact != null) return exact;
+    final legacy = getDraft('draft_edit_${post.fileName}');
+    if (legacy?.originalFilePath != null &&
+        legacy?.originalFilePath != post.filePath) {
+      return null;
+    }
+    return legacy;
   }
 
   /// Delete all drafts (used on logout / repository change)
@@ -205,6 +211,7 @@ class CurrentDraftNotifier extends _$CurrentDraftNotifier {
     String? title,
     String? bodyContent,
     EditorState? settings,
+    Map<String, String>? siteFields,
   }) async {
     if (_currentDraft == null || _isClearing) return false;
 
@@ -218,6 +225,7 @@ class CurrentDraftNotifier extends _$CurrentDraftNotifier {
         categories: settings?.categories,
         tags: settings?.tags,
         frontmatterEdited: settings?.frontmatterEdited,
+        siteFields: siteFields,
       );
       _currentDraft = updatedDraft;
 
@@ -282,6 +290,7 @@ class CurrentDraftNotifier extends _$CurrentDraftNotifier {
     required String title,
     required String bodyContent,
     EditorState? settings,
+    Map<String, String>? siteFields,
   }) async {
     if (_currentDraft == null || _isClearing) return false;
 
@@ -294,6 +303,7 @@ class CurrentDraftNotifier extends _$CurrentDraftNotifier {
       categories: settings?.categories,
       tags: settings?.tags,
       frontmatterEdited: settings?.frontmatterEdited,
+      siteFields: siteFields,
     );
     _currentDraft = updatedDraft;
 

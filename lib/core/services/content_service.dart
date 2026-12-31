@@ -45,8 +45,7 @@ class GitHubFileEntry {
     );
   }
 
-  bool get isMarkdown =>
-      name.endsWith('.md') || name.endsWith('.markdown');
+  bool get isMarkdown => name.endsWith('.md') || name.endsWith('.markdown');
 }
 
 /// Service for fetching and managing blog content from GitHub.
@@ -60,9 +59,8 @@ class ContentService {
   ContentService({required Dio dio}) : _dio = dio;
 
   /// Strip leading/trailing slashes from a configured directory
-  static String cleanDir(String dir) => dir
-      .replaceAll(RegExp(r'^/+'), '')
-      .replaceAll(RegExp(r'/+$'), '');
+  static String cleanDir(String dir) =>
+      dir.replaceAll(RegExp(r'^/+'), '').replaceAll(RegExp(r'/+$'), '');
 
   /// Dirs one sync covers: the active content dir plus the remote Jekyll
   /// drafts dir (so _drafts files ride along in the same git-trees call).
@@ -70,6 +68,15 @@ class ContentService {
   static List<String> contentDirsToSync(AppConfig config) {
     final active = cleanDir(config.activeContentDir);
     final drafts = cleanDir(config.draftsPath);
+    if (config.isGappSite) {
+      return {
+        active,
+        if (drafts.isNotEmpty) drafts,
+        '_projects',
+        '_wiki',
+        '_roundup',
+      }.toList();
+    }
     if (drafts.isEmpty || drafts == active) return [active];
     return [active, drafts];
   }
@@ -81,6 +88,9 @@ class ContentService {
   /// contents listing.
   Future<List<GitHubFileEntry>> fetchPostsList(AppConfig config) async {
     final dirs = contentDirsToSync(config);
+    final pages = <String>{
+      if (config.isGappSite) ...['now.md', 'wiki/index.md'],
+    };
     try {
       final response = await _dio.get(
         '/repos/${config.repoOwner}/${config.repoName}'
@@ -94,12 +104,13 @@ class ContentService {
           // The tree is too large for one response - the flat list may be
           // missing files, so use the (slower) directory walk instead
           debugPrint(
-              'ContentService: git tree for ${config.repoOwner}/'
-              '${config.repoName}@${config.branch} is truncated - '
-              'falling back to per-directory contents listing');
+            'ContentService: git tree for ${config.repoOwner}/'
+            '${config.repoName}@${config.branch} is truncated - '
+            'falling back to per-directory contents listing',
+          );
           // Dedupe by path in case the dirs overlap (nested configs)
           final byPath = <String, GitHubFileEntry>{};
-          for (final dir in dirs) {
+          for (final dir in [...dirs, ...pages]) {
             for (final entry in await _fetchDirRecursive(config, dir)) {
               byPath[entry.path] = entry;
             }
@@ -109,10 +120,13 @@ class ContentService {
         final tree = (data['tree'] as List?) ?? const [];
         return tree
             .map((t) => GitHubFileEntry.fromTreeJson(t as Map<String, dynamic>))
-            .where((f) =>
-                f.type == 'blob' &&
-                f.isMarkdown &&
-                dirs.any((dir) => f.path.startsWith('$dir/')))
+            .where(
+              (f) =>
+                  f.type == 'blob' &&
+                  f.isMarkdown &&
+                  (pages.contains(f.path) ||
+                      dirs.any((dir) => f.path.startsWith('$dir/'))),
+            )
             .toList();
       }
       return [];
@@ -141,6 +155,12 @@ class ContentService {
         queryParameters: {'ref': config.branch},
       );
 
+      if (response.statusCode == 200 && response.data is Map<String, dynamic>) {
+        final file = GitHubFileEntry.fromJson(
+          response.data as Map<String, dynamic>,
+        );
+        if (file.type == 'file' && file.isMarkdown) results.add(file);
+      }
       if (response.statusCode == 200 && response.data is List) {
         for (final item in response.data as List) {
           final entry = GitHubFileEntry.fromJson(item as Map<String, dynamic>);
@@ -172,7 +192,9 @@ class ContentService {
       if (encoding == 'base64') {
         final content = response.data['content'] as String;
         // GitHub returns base64 encoded content
-        final decoded = utf8.decode(base64.decode(content.replaceAll('\n', '')));
+        final decoded = utf8.decode(
+          base64.decode(content.replaceAll('\n', '')),
+        );
         return decoded;
       }
 
@@ -184,9 +206,7 @@ class ContentService {
         url,
         queryParameters: ref,
         options: Options(
-          headers: {
-            'Accept': 'application/vnd.github.raw+json',
-          },
+          headers: {'Accept': 'application/vnd.github.raw+json'},
           responseType: ResponseType.plain,
         ),
       );
@@ -197,7 +217,8 @@ class ContentService {
         return rawData;
       }
       throw Exception(
-          'Failed to fetch "$path": content encoding is "$encoding" (file may be too large for the contents API) and the raw download also failed.');
+        'Failed to fetch "$path": content encoding is "$encoding" (file may be too large for the contents API) and the raw download also failed.',
+      );
     }
     throw Exception('Failed to fetch file content');
   }
@@ -239,32 +260,36 @@ class ContentService {
             ? changedFiles.length
             : i + syncBatchSize,
       );
-      await Future.wait(batch.map((file) async {
-        try {
-          final content = await fetchFileContent(config, file.path);
-          final parsed = FrontmatterParser.parse(content);
+      await Future.wait(
+        batch.map((file) async {
+          try {
+            final content = await fetchFileContent(config, file.path);
+            final parsed = FrontmatterParser.parse(content);
 
-          updatedPosts.add(BlogPost(
-            sha: file.sha,
-            fileName: file.name,
-            filePath: file.path,
-            title: parsed.title,
-            date: parsed.date,
-            rawFrontmatter: parsed.rawFrontmatter,
-            bodyContent: parsed.bodyContent,
-            lastSynced: DateTime.now(),
-          ));
-        } catch (e) {
-          // Keep existing if fetch/parse fails
-          final existing = existingPosts[file.path];
-          if (existing != null) {
-            updatedPosts.add(existing);
+            updatedPosts.add(
+              BlogPost(
+                sha: file.sha,
+                fileName: file.name,
+                filePath: file.path,
+                title: parsed.title,
+                date: parsed.date,
+                rawFrontmatter: parsed.rawFrontmatter,
+                bodyContent: parsed.bodyContent,
+                lastSynced: DateTime.now(),
+              ),
+            );
+          } catch (e) {
+            // Keep existing if fetch/parse fails
+            final existing = existingPosts[file.path];
+            if (existing != null) {
+              updatedPosts.add(existing);
+            }
+          } finally {
+            done++;
+            onProgress?.call(done, total);
           }
-        } finally {
-          done++;
-          onProgress?.call(done, total);
-        }
-      }));
+        }),
+      );
     }
 
     // Sort by date, newest first

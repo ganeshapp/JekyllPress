@@ -292,6 +292,7 @@ const String videoPreviewScheme = 'jekyllpress-video';
 
 /// Alt text marking a [videoPreviewScheme] placeholder as a YouTube id
 const String youTubePreviewAlt = 'youtube';
+const String youTubePortraitPreviewAlt = 'youtube-portrait';
 
 /// Matches a raw HTML <video> or <iframe> block, optionally wrapped in a
 /// <div>
@@ -317,7 +318,11 @@ String preprocessPreviewMarkdown(String markdown) {
     }
     final video = parseYouTubeUrl(src ?? '');
     if (video == null) return block;
-    return '![$youTubePreviewAlt]($videoPreviewScheme:/${video.id})';
+    final portrait = video.isShort ||
+        block.contains('data-youtube-shape="portrait"') ||
+        RegExp(r'aspect-ratio:\s*9\s*/\s*16\b').hasMatch(block);
+    final alt = portrait ? youTubePortraitPreviewAlt : youTubePreviewAlt;
+    return '![$alt]($videoPreviewScheme:/${video.id})';
   });
 }
 

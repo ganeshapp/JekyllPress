@@ -33,7 +33,7 @@ class _FakeConnectivity implements Connectivity {
 /// PublishService with scripted per-call results (empty script = success)
 class _FakePublishService extends PublishService {
   _FakePublishService()
-      : super(uploadService: GitHubUploadService(dio: offlineDio()));
+    : super(uploadService: GitHubUploadService(dio: offlineDio()));
 
   final List<String> createdTitles = [];
   final List<String> updatedPaths = [];
@@ -60,6 +60,7 @@ class _FakePublishService extends PublishService {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
   }) async {
     createdTitles.add(title);
     return _next('$title.md');
@@ -74,6 +75,7 @@ class _FakePublishService extends PublishService {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
     bool force = false,
   }) async {
     updatedPaths.add(originalPost.filePath ?? '');
@@ -177,10 +179,14 @@ void main() {
       container.read(publishQueueNotifierProvider.notifier);
 
   test('build loads persisted queue items oldest-first', () async {
-    await queueBox.put('b',
-        _item('b', createdAt: DateTime(2026, 8, 17, 12)).toMap());
-    await queueBox.put('a',
-        _item('a', createdAt: DateTime(2026, 8, 17, 8)).toMap());
+    await queueBox.put(
+      'b',
+      _item('b', createdAt: DateTime(2026, 8, 17, 12)).toMap(),
+    );
+    await queueBox.put(
+      'a',
+      _item('a', createdAt: DateTime(2026, 8, 17, 8)).toMap(),
+    );
 
     final state = container.read(publishQueueNotifierProvider);
     expect(state.map((i) => i.id), ['a', 'b']);
@@ -190,18 +196,22 @@ void main() {
     await notifier().enqueue(_item('q1'));
 
     expect(queueBox.containsKey('q1'), isTrue);
-    expect(
-      container.read(publishQueueNotifierProvider).single.id,
-      'q1',
-    );
+    expect(container.read(publishQueueNotifierProvider).single.id, 'q1');
   });
 
   test('processQueue publishes FIFO, removes items and safety drafts, '
       'and refreshes posts', () async {
     await draftsBox.put(
-        'draft_safe', LocalDraft.newDraft(id: 'draft_safe', title: 'Post 1'));
-    await notifier().enqueue(_item('1',
-        createdAt: DateTime(2026, 8, 17, 8), safetyDraftId: 'draft_safe'));
+      'draft_safe',
+      LocalDraft.newDraft(id: 'draft_safe', title: 'Post 1'),
+    );
+    await notifier().enqueue(
+      _item(
+        '1',
+        createdAt: DateTime(2026, 8, 17, 8),
+        safetyDraftId: 'draft_safe',
+      ),
+    );
     await notifier().enqueue(_item('2', createdAt: DateTime(2026, 8, 17, 9)));
 
     await notifier().processQueue();
@@ -216,22 +226,28 @@ void main() {
 
   test('removeItemsForDraft drops every entry backed by that safety draft '
       '(manual publish / re-queue can never double-publish)', () async {
-    await notifier().enqueue(_item('1',
-        createdAt: DateTime(2026, 8, 17, 8), safetyDraftId: 'draft_a'));
-    await notifier().enqueue(_item('2',
-        createdAt: DateTime(2026, 8, 17, 9), safetyDraftId: 'draft_a'));
-    await notifier().enqueue(_item('3',
-        createdAt: DateTime(2026, 8, 17, 10), safetyDraftId: 'draft_b'));
+    await notifier().enqueue(
+      _item('1', createdAt: DateTime(2026, 8, 17, 8), safetyDraftId: 'draft_a'),
+    );
+    await notifier().enqueue(
+      _item('2', createdAt: DateTime(2026, 8, 17, 9), safetyDraftId: 'draft_a'),
+    );
+    await notifier().enqueue(
+      _item(
+        '3',
+        createdAt: DateTime(2026, 8, 17, 10),
+        safetyDraftId: 'draft_b',
+      ),
+    );
 
     await notifier().removeItemsForDraft('draft_a');
 
     expect(queueBox.containsKey('1'), isFalse);
     expect(queueBox.containsKey('2'), isFalse);
     expect(queueBox.containsKey('3'), isTrue);
-    expect(
-      container.read(publishQueueNotifierProvider).map((i) => i.id),
-      ['3'],
-    );
+    expect(container.read(publishQueueNotifierProvider).map((i) => i.id), [
+      '3',
+    ]);
   });
 
   test('update items go through PublishService.updatePost', () async {
@@ -255,23 +271,24 @@ void main() {
     expect(queueBox.isEmpty, isTrue);
   });
 
-  test('a non-offline failure increments attempts and keeps the item',
-      () async {
-    publish.script.add(const PublishFailure('Validation failed'));
-    await notifier().enqueue(_item('q1'));
+  test(
+    'a non-offline failure increments attempts and keeps the item',
+    () async {
+      publish.script.add(const PublishFailure('Validation failed'));
+      await notifier().enqueue(_item('q1'));
 
-    await notifier().processQueue();
+      await notifier().processQueue();
 
-    final stored = container.read(publishQueueNotifierProvider).single;
-    expect(stored.attempts, 1);
-    expect(stored.lastError, 'Validation failed');
-    expect(stored.isFailed, isFalse);
-  });
+      final stored = container.read(publishQueueNotifierProvider).single;
+      expect(stored.attempts, 1);
+      expect(stored.lastError, 'Validation failed');
+      expect(stored.isFailed, isFalse);
+    },
+  );
 
   test('after maxAttempts the item is skipped automatically but a manual '
       'retry still runs it', () async {
-    await notifier().enqueue(
-        _item('q1', attempts: QueuedPublish.maxAttempts));
+    await notifier().enqueue(_item('q1', attempts: QueuedPublish.maxAttempts));
 
     await notifier().processQueue();
     expect(publish.createdTitles, isEmpty, reason: 'automatic pass skips');
@@ -282,10 +299,13 @@ void main() {
     expect(queueBox.isEmpty, isTrue);
   });
 
-  test('an offline failure stops the pass without burning attempts',
-      () async {
-    publish.script.add(const PublishFailure('No internet connection',
-        kind: PublishErrorKind.offline));
+  test('an offline failure stops the pass without burning attempts', () async {
+    publish.script.add(
+      const PublishFailure(
+        'No internet connection',
+        kind: PublishErrorKind.offline,
+      ),
+    );
     await notifier().enqueue(_item('1', createdAt: DateTime(2026, 8, 17, 8)));
     await notifier().enqueue(_item('2', createdAt: DateTime(2026, 8, 17, 9)));
 
@@ -349,8 +369,7 @@ void main() {
     // Driving the real logout flow needs the whole auth/config/network
     // stack, so assert the wiring at the source level instead.
     test('the dashboard local-data wipe calls it', () {
-      const path =
-          'lib/features/dashboard/presentation/dashboard_screen.dart';
+      const path = 'lib/features/dashboard/presentation/dashboard_screen.dart';
       final src = File(path).readAsStringSync();
 
       final start = src.indexOf('Future<void> _clearLocalData() async {');
@@ -360,7 +379,8 @@ void main() {
       expect(
         body,
         contains('publishQueueNotifierProvider'),
-        reason: '_clearLocalData must also wipe the offline publish queue, '
+        reason:
+            '_clearLocalData must also wipe the offline publish queue, '
             'or a post queued for the previous repository flushes into the '
             'next one',
       );

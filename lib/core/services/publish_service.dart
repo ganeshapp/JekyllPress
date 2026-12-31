@@ -1,3 +1,4 @@
+import '../utils/site_profile.dart';
 import 'package:hive/hive.dart';
 import '../models/app_config.dart';
 import '../models/blog_post.dart';
@@ -65,14 +66,21 @@ class PublishService {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
   }) async {
     if (title.trim().isEmpty) {
       return const PublishFailure('Title cannot be empty');
     }
 
-    final targetDir = ContentService.cleanDir(
-      asDraft ? config.draftsPath : config.activeContentDir,
-    );
+    final dir = siteFields?['directory'];
+    final collection =
+        config.isGappSite && !asDraft && siteCollections.contains(dir);
+    final targetDir =
+        collection
+            ? dir!
+            : ContentService.cleanDir(
+              asDraft ? config.draftsPath : config.activeContentDir,
+            );
 
     // Generate date (a date-prefixed filename keeps the date-only prefix).
     // The chosen publish date drives the filename too - Jekyll derives the
@@ -132,14 +140,23 @@ class PublishService {
     // Generate minimal frontmatter (title + date; layout/categories/tags
     // only when non-empty - the blog's _config.yml defaults supply the
     // layout otherwise)
-    final frontmatter = FrontmatterParser.generateFrontmatterFields(
+    var frontmatter = FrontmatterParser.generateFrontmatterFields(
       title: title,
       date: formatJekyllDate(now),
-      layout: layout ?? config.defaultLayout,
-      categories: categories ?? config.defaultCategories,
-      tags: tags ?? config.defaultTags,
+      layout: collection ? null : layout ?? config.defaultLayout,
+      categories:
+          collection ? const [] : categories ?? config.defaultCategories,
+      tags: collection ? tags ?? const [] : tags ?? config.defaultTags,
     );
 
+    if (config.isGappSite) {
+      frontmatter = applyPageFields(
+        frontmatter,
+        '$targetDir/$filename',
+        siteFields,
+        creating: true,
+      );
+    }
     // Combine frontmatter and body
     final fullContent = FrontmatterParser.combineContent(
       frontmatter,
@@ -206,6 +223,7 @@ class PublishService {
     String? layout,
     List<String>? categories,
     List<String>? tags,
+    Map<String, String>? siteFields,
     bool force = false,
   }) async {
     if (originalPost.fileName == null) {
@@ -280,6 +298,13 @@ class PublishService {
       );
     }
 
+    if (config.isGappSite) {
+      frontmatter = applyPageFields(
+        frontmatter,
+        originalPost.filePath ?? '',
+        siteFields,
+      );
+    }
     // Combine frontmatter and new body
     final fullContent = FrontmatterParser.combineContent(
       frontmatter,
