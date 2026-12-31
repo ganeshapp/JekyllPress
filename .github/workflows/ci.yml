@@ -33,8 +33,17 @@ jobs:
       - name: Test
         run: flutter test
 
+      # The project's Gradle 8.10.2 wrapper needs an older JDK than the
+      # runner default. Use the same Java version as the release builds.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Build Android
-        run: flutter build apk --debug
+        run: |
+          flutter config --jdk-dir "$JAVA_HOME"
+          flutter build apk --debug
 
   desktop:
     needs: test
